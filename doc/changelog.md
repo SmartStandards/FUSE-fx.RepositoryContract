@@ -7,7 +7,8 @@ This files contains a version history including all changes relevant for semanti
 
 ## Upcoming Changes
 
-*(none)*
+ - **new Feature**: Extension field (custom field) support for queries: `GetField<TValue>(name[, default])`, string indexers and trivial convenience extension methods (like `GetFoo(this T)`) can now be used in LINQ predicates, dotted backend field names are escaped as `[Custom.Foo]`, collection-typed fields support element membership (`x.Tags.Contains("a")`) and the in-memory evaluation (`ExpressionTreeMapper.BuildLinqExpressionFromTree`) resolves extension fields (missing field = `null`). Purely additive - all previously supported expressions produce identical trees, results and exceptions (pinned by `BackwardCompatibilityTests`); see [extension-fields.md](./extension-fields.md)
+ - Fix: `ExpressionTree.ToString()` no longer throws a `NullReferenceException` when `SubTree` is null
 
 
 

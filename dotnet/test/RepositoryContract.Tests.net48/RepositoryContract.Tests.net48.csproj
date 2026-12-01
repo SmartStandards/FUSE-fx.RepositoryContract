@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="..\..\vendor\nuget\Microsoft.Testing.Extensions.CodeCoverage.17.14.2\build\netstandard2.0\Microsoft.Testing.Extensions.CodeCoverage.props" Condition="Exists('..\..\vendor\nuget\Microsoft.Testing.Extensions.CodeCoverage.17.14.2\build\netstandard2.0\Microsoft.Testing.Extensions.CodeCoverage.props')" />
   <Import Project="..\..\vendor\nuget\Microsoft.Testing.Extensions.TrxReport.1.7.1\build\netstandard2.0\Microsoft.Testing.Extensions.TrxReport.props" Condition="Exists('..\..\vendor\nuget\Microsoft.Testing.Extensions.TrxReport.1.7.1\build\netstandard2.0\Microsoft.Testing.Extensions.TrxReport.props')" />
@@ -130,6 +130,9 @@
     <Reference Include="System.Text.Json, Version=6.0.0.11, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\..\vendor\nuget\System.Text.Json.6.0.11\lib\net461\System.Text.Json.dll</HintPath>
     </Reference>
+    <Reference Include="System.Threading.Tasks.Extensions, Version=4.2.0.1, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
+      <HintPath>..\..\vendor\nuget\System.Threading.Tasks.Extensions.4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll</HintPath>
+    </Reference>
     <Reference Include="System.ValueTuple, Version=4.0.3.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\..\vendor\nuget\System.ValueTuple.4.5.0\lib\net47\System.ValueTuple.dll</HintPath>
     </Reference>
@@ -139,6 +142,9 @@
     <Compile Include="Logic\FieldPredicateTests.cs" />
     <Compile Include="SchemaResolving\SchemaResolvingTests.cs" />
     <Compile Include="UnitTest1.cs" />
+    <Compile Include="..\RepositoryContract.Tests.net8.0\LinqSupport\ExtensionFieldTests.cs"><Link>LinqSupport\ExtensionFieldTests.cs</Link></Compile>
+    <Compile Include="..\RepositoryContract.Tests.net8.0\LinqSupport\ExtensionFieldAccessorAnalyzerTests.cs"><Link>LinqSupport\ExtensionFieldAccessorAnalyzerTests.cs</Link></Compile>
+    <Compile Include="..\RepositoryContract.Tests.net8.0\LinqSupport\BackwardCompatibilityTests.cs"><Link>LinqSupport\BackwardCompatibilityTests.cs</Link></Compile>
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

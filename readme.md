@@ -30,6 +30,7 @@ SimpleExpressionTree //light expression tree for filtering, which is serializabl
 - [Ecosystem](doc/ecosystem.md)
 - [Developer guide (German draft)](doc/developer-guide.md)
 - [Query operators](doc/query-operators.md)
+- [Extension fields (custom fields) in queries](doc/extension-fields.md)
 - [Changelog](doc/changelog.md)
 - [Decisions](doc/decisions/)
 - [Epics (future ideas)](doc/epics/)

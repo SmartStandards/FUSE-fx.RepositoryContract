@@ -1,6 +1,7 @@
 # Epic: Custom Field (Extension Field) Support
 
-Status: **idea / ready for refinement** (not an active requirement yet, see [requirements](../requirements.md)).
+Status: **implemented in FUSE-fx.RepositoryContract** (R1-R5, R7-R9); R6 (ModelDescription / ModelReader) is a follow-up
+in the respective repositories - see section 10.
 Origin: hardening of the Azure DevOps connector in `UniversalWorkItem` (local: `C:\GIT-TK\UniversalWorkItem`), which must
 query and write numerous backend-specific custom fields of work items.
 
@@ -83,19 +84,26 @@ The default value argument is ignored for querying (a missing field compares as 
 
 ### 5.2 Convenience extension methods (G2)
 
-A static extension method `TValue GetXxx(this TEntity extendee)` cannot be analyzed reliably (compiled IL), so the field
-name must be **declared**:
+Consumers declare the field name **once** - inside the body of their convenience method:
 
 ```csharp
-[ExtensionField("Foo")]
 public static string GetFoo(this WorkItem extendee) {
 	return extendee.GetField<string>("Foo");
 }
 ```
 
-- The attribute (proposed name `ExtensionFieldAttribute`, placement to be decided: `FUSE-fx.EntityAnnotations` is preferred because ModelReader needs it as well) marks the method as accessor for field `Foo`.
-- Optional **naming fallback** (opt-in, e.g. via an assembly- or class-level attribute): `Get<Name>(this T)` maps to field `<Name>`. Without opt-in the attribute is mandatory, to avoid accidental matches with ordinary helper methods.
-- The matching setter `Set<Name>(this T, TValue)` carries the same attribute; it is not needed for querying, but allows ModelReader to describe the field as writable (G6).
+A LINQ expression tree only contains the *call* of `GetFoo`, not its body. The builder therefore reads the field name
+directly from the compiled **IL** of the method (`LinqSupport/ExtensionFieldAccessorAnalyzer.cs`) - no attribute, no
+duplicated field name, no naming convention guessing:
+
+- Accepted is only the trivial shape `ldarg.0 / ldstr "Foo" / call(virt) GetField<T>(string) | get_Item(string) [/ cast] / ret`
+	(Debug artifacts `nop`, `stloc/br/ldloc` are ignored; `const string` names are inlined by the compiler and therefore supported).
+- Everything else is **rejected** with `NotSupportedException` (computations, branches, `static readonly` names,
+	`GetField` overloads with default value, methods without IL body) - never guessed.
+- Each method is analyzed **once per process**; accepted and rejected results are cached in a lock-free
+	`ConcurrentDictionary<MethodInfo, ...>`, so repeated translations cost a single dictionary lookup.
+- Rejected alternatives: a declaring attribute `[ExtensionField("Foo")]` (duplicates the field name),
+	a naming fallback `Get<Name>` (guessing, may silently produce wrong filters).
 
 ### 5.3 Collection membership (G3)
 
@@ -122,20 +130,25 @@ Option 2 is unambiguous and recommended; option 1 is a fallback for hand-written
 
 ### 5.6 Schema (G6)
 
-- `FieldSchema` gets a flag `IsExtensionField` (name to be decided) plus the declared type name.
-- ModelReader discovers extension fields from `[ExtensionField]` accessor methods (getter = readable, setter = writable) and from optional class-level declarations.
-- `ISchemaProvider` implementations may additionally return **runtime-discovered** extension fields (e.g. a connector loading the field list of an Azure DevOps organization).
+- **No schema flag** (`IsExtensionField` or similar) is required (decided). Recognition is purely dynamic via the
+  accessor conventions (`GetField<T>`, string indexer, trivial convenience methods); runtime-provided extension
+  fields appear as ordinary `FieldSchema` entries. Entities not fulfilling the conventions keep their previous
+  behavior (no breaking change); non-conforming accessors are rejected with `NotSupportedException`, never guessed.
+- Extension fields are installation/tenant specific and only known **at runtime**. Their schema is therefore provided
+  by `ISchemaProvider` implementations of the repository / connector (e.g. loading the field list of an Azure DevOps
+  organization) - **not** by reflecting convenience methods (ModelReader). Otherwise universal entities would be
+  polluted with the specifics of one backend installation.
 
 ## 6. Requirements
 
 | Id | Requirement | Source |
 |---|---|---|
 | R1 | `GetField<TValue>(name)` and `this[name]` in predicates produce a `FieldPredicate` with `FieldName = name`. | G1 |
-| R2 | `[ExtensionField("Foo")]` accessor extension methods produce `FieldName = "Foo"`. | G2 |
+| R2 | Trivial convenience accessor extension methods (`GetFoo(this T)` returning `GetField<T>("Foo")`) produce `FieldName = "Foo"`; the name is read from the IL body. | G2 |
 | R3 | Collection-typed fields support element membership via `Contains`. | G3 |
 | R4 | In-memory evaluation of extension fields via tree -> LINQ. | G4 |
 | R5 | Unambiguous representation of extension field names containing dots. | G5 |
-| R6 | Extension fields are describable and discoverable in ModelDescription / ModelReader. | G6 |
+| R6 | Extension fields are provided at runtime by `ISchemaProvider` implementations as ordinary `FieldSchema` entries (no schema flag). | G6 |
 | R7 | Unsupported constructs, fields or operators raise `NotSupportedException` in builders and repositories (documented contract rule). | G7 |
 | R8 | The same-field-OR rule of `ExpressionTree.Predicates` is verified, tested and documented (or deprecated). | F6 |
 | R9 | All rules are covered by MSTest tests in both directions (LINQ -> tree, tree -> LINQ) for net48, net8.0 and net10.0. | quality |
@@ -145,9 +158,8 @@ Option 2 is unambiguous and recommended; option 1 is a fallback for hand-written
 | Repository | Change |
 |---|---|
 | `FUSE-fx.RepositoryContract` | `ExpressionTreeBuilder.2Tree.cs` (accessor recognition, collection membership, name escaping), `ExpressionTreeBuilder.2Linq.cs` (extension field evaluation), `doc/query-operators.md` (semantics, error rule), tests. |
-| `FUSE-fx.EntityAnnotations` | `ExtensionFieldAttribute` (if placed there). |
-| `FUSE-fx.ModelDescription` | Extension field flag on `FieldSchema`. |
-| `FUSE-fx.ModelReader` | Discovery of extension fields from accessor methods / attributes. |
+| `FUSE-fx.ModelDescription` | No change (no schema flag required). |
+| Repository / connector implementations | Runtime schema of extension fields via `ISchemaProvider`. |
 | Consumers (e.g. `UniversalWorkItem`) | Upgrade from `FUSE-fx.RepositoryContract` 1.0.2 to 3.x (`FieldPredicate.Value` -> `ValueSerialized`), backend name mapping, connector-side `NotSupportedException` guarantee. |
 
 ## 8. Acceptance examples
@@ -174,8 +186,23 @@ ExpressionTree t3 = ExpressionTreeBuilder.BuildTreeFromLinqExpression<WorkItem>(
 
 ## 9. Open questions
 
-- Placement of `ExtensionFieldAttribute` (EntityAnnotations vs. RepositoryContract).
 - `Contains` with element semantics vs. a dedicated operator (5.3).
 - Escaping syntax for dotted names (5.4) and whether it must be visible on the wire (UJMW clients, TypeScript).
-- Is the naming fallback `Get<Name>` (5.2) wanted at all?
+- Is the naming fallback `Get<Name>` (5.2) wanted at all? -> No (decided, see 5.2).
 - Should `RepositoryCapabilities` advertise extension field support (e.g. `SupportsExtensionFieldFilters`) so that callers can detect it before sending such filters?
+
+## 10. Implementation status (decisions taken)
+
+| Item | Decision / implementation |
+|---|---|
+| Convenience accessors (R2) | No attribute. `LinqSupport/ExtensionFieldAccessorAnalyzer.cs` reads the field name literal from the IL body of trivial accessor methods (see 5.2); results (accepted and rejected) are cached per `MethodInfo`. Verified with real Debug and Release builds plus hand-written IL shapes. |
+| Accessor recognition (R1) | `ExpressionTreeBuilder.2Tree.cs`: `GetField<T>(name[, default])`, string indexer and convenience accessors; also on navigation paths (`x.Parent.GetField<..>(..)` -> `Parent.[Custom.Foo]`). Boolean accessors -> `== true`. Naming fallback `Get<Name>` was **not** implemented. Note: C# expression trees reject calls using *optional* arguments (CS0854), so entities should offer `GetField<T>(string)` as overload instead of an optional default parameter. |
+| Collection membership (R3) | Reuses `FieldOperators.Contains` with element semantics (no new operator) - only for member types where the legacy `GreaterOrEqual` interpretation is not applicable (cached probe), so existing behavior is unchanged. |
+| Dotted names (R5) | Bracket escaping (`[Custom.Foo]`) via `ExtensionFieldName`; tree -> LINQ additionally falls back to an extension field when a segment is no property. |
+| Tree -> LINQ (R4) | `ExpressionTreeBuilder.2Linq.cs` + `LinqSupport/ExtensionFieldEvaluator.cs` (type-aware comparison, JSON value normalization, missing = null, null navigation = null). |
+| Error rule (R7) | Documented in `doc/query-operators.md`; builders throw `NotSupportedException` for the NEW constructs (non-trivial convenience methods, parameter-dependent extension field names/values, unsupported operators on extension fields). Unresolvable field paths keep the legacy `InvalidOperationException`, and all legacy expression shapes keep their legacy failure behavior. |
+| Same-field rule (R8) | Deprecated: predicates are combined strictly according to `MatchAll` (matches the existing `2Linq` behavior); XML doc fixed. The output format of `ExpressionTree.ToString()` is kept unchanged (only the null-`SubTree` crash was fixed). |
+| Backward compatibility | Guaranteed purely additive: legacy shapes are translated by legacy-first paths before extension field detection. Pinned by `BackwardCompatibilityTests` (verified against the original 3.0.2 sources: all pass except the intended null-`SubTree` bugfix). |
+(net8: 282 tests / 0 failed; net48: 85 tests / 0 failed)
+| Schema (R6) | Decided - no `IsExtensionField` flag; recognition is dynamic via conventions. Runtime schema is provided by the repository / connector via `ISchemaProvider` as ordinary fields (no reflection-based discovery). The tree -> LINQ instance accessor lookup is cached per type (`ExtensionFieldAccessorAnalyzer.TryGetInstanceAccessor`, including negative results). |
+| Capabilities flag | Not added. |

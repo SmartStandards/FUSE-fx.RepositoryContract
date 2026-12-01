@@ -42,6 +42,17 @@ FUSE-fx.RepositoryContract is the central contract repository for repository-sty
 - Existing generated/versioning artifacts and package files should be changed only when the build/package flow requires it.
 - Prefer reading sibling skills before changing cross-repository contract types.
 
+## Extension fields (custom fields) in queries
+
+- User guide: `doc/extension-fields.md`. Background: `doc/epics/epic-custom-field-support.md` (section 10) and `doc/query-operators.md`.
+- LINQ -> tree recognizes `GetField<T>(string)`, string indexers and trivial static convenience methods whose field name is read from their IL by `ExtensionFieldAccessorAnalyzer` (cached per MethodInfo, no attribute); deviating shapes throw `NotSupportedException`;
+- Tree -> LINQ resolves the entity's instance accessor via `ExtensionFieldAccessorAnalyzer.TryGetInstanceAccessor` (cached per Type incl. negative results). No `IsExtensionField` schema flag exists or is needed; entities without accessor keep the legacy behavior (no breaking change).
+- Extension field schemas come at runtime from `ISchemaProvider` of the repository/connector - never from reflection over convenience methods (universal entities must stay backend-agnostic).
+- Tree -> LINQ resolves bracketed (or non-property) segments via `GetField<object>`/indexer and evaluates them with `ExtensionFieldEvaluator` (missing = null).
+- `FieldOperators.Contains` has element semantics on collection-typed fields. Same-field predicates are combined strictly by `MatchAll` (no implicit OR).
+- Test entities must offer a `GetField<T>(string)` overload: expression trees reject calls with optional arguments (CS0854).
+- Test projects net48 and net8 must use the same MSTest version (currently MSTest 3.9.1 / Microsoft.NET.Test.Sdk 17.13.0): VS loads only one adapter version per run, a mismatch breaks discovery (`EnumerateAssembly` argument count). The legacy net48 project needs an explicit `System.Threading.Tasks.Extensions` 4.2.0.1 reference plus binding redirects in `App.config`.
+
 ## EfSupport consumption pattern (designed state for applications)
 
 - Applications consume a **typed DataStore**: an interface `I<Schema>DataStore` with one `IRepository<TEntity, TKey>` property per entity, implemented by `<Schema>EfDataStore : EfDataStore<TDbContext>, I<Schema>DataStore`. Business code never touches `DbContext`/`DbSet` directly.

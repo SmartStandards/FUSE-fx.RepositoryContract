@@ -58,6 +58,9 @@
     <Compile Include="$(MSBuildThisFileDirectory)Logic\ExpressionTree.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Logic\FieldOperators.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Logic\FieldPredicate.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ExtensionFieldAccessorAnalyzer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Logic\ExtensionFieldName.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ExtensionFieldEvaluator.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\StringExtensions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)[Store]\InMemoryDataStore.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)[Store]\InMemoryModelVsEntityDataStore.cs" />
