@@ -42,6 +42,19 @@ FUSE-fx.RepositoryContract is the central contract repository for repository-sty
 - Existing generated/versioning artifacts and package files should be changed only when the build/package flow requires it.
 - Prefer reading sibling skills before changing cross-repository contract types.
 
+## EfSupport consumption pattern (designed state for applications)
+
+- Applications consume a **typed DataStore**: an interface `I<Schema>DataStore` with one `IRepository<TEntity, TKey>` property per entity, implemented by `<Schema>EfDataStore : EfDataStore<TDbContext>, I<Schema>DataStore`. Business code never touches `DbContext`/`DbSet` directly.
+- Persistence entities are plain POCOs carrying the FUSE ModelDescription attributes (`PrimaryIdentity`, `PropertyGroup`, `UniquePropertyGroup`, `HasLookup`, `HasPrincipal`, `HasDependent`). `EfDataStore` validates every requested entity type against the schema built from these attributes (`SchemaCache`), so keys/indices/relations must be declared as attributes, not only in EF fluent configuration.
+- DbContext lifetime is owned by an `IDbContextInstanceProvider`:
+  - `ShortLivingDbContextInstanceProvider<TDbContext>` creates and disposes one context per repository operation. Default for services and web hosts; the DataStore itself can then be a singleton.
+  - `LongLivingDbContextInstanceProvider<TDbContext>` keeps one context and serializes access with a lock; only for single-user tools or tests.
+  - Lazy navigation properties must not be touched after the operation returned when the short-living provider is used (`ObjectDisposedException`).
+- `EfDataStore.GetRepository<TEntity, TKey>()` returns a **new** `EfRepository` on every call; typed DataStores may cache the instances.
+- `EfDataStore.BeginTransaction/CommitTransaction/RollbackTransaction` currently throw `NotImplementedException`; do not rely on them.
+- `ModelVsEntityDataStore` wraps an inner DataStore and maps `(DomainType, EntityType)` pairs, for contracts whose public model differs from the persistence entities.
+- Reference application: `dotnet/src/TechDemo.WebApi` (`TechDemoEfDataStore`, `TechDemoMveDataStore`, `TechDemoSqlDataStore`, options constructor on `TechDemoDbContext`).
+
 ## Cross-repository map
 
 Active FUSE-fx core repositories and clone URLs:
