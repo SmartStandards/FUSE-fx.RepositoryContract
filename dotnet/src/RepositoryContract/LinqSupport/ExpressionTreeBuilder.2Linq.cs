@@ -104,15 +104,24 @@ namespace System.Data.Fuse.LinqSupport {
       Type targetType = nullableMemberType ?? memberType;
       bool useNullConstant = nullableMemberType != null
           && (string.IsNullOrEmpty(predicate.ValueSerialized) || predicate.ValueSerialized == "null");
-      object constantValue = useNullConstant
-          ? null
-          : DeserializeScalar(predicate.ValueSerialized, targetType);
+      object constantValue;
+      if (useNullConstant) {
+        constantValue = null;
+      } else if (targetType == typeof(byte[])) {
+        constantValue = DeserializeByteArray(predicate.ValueSerialized);
+      } else {
+        constantValue = DeserializeScalar(predicate.ValueSerialized, targetType);
+      }
       Expression constExpr = constantValue == null
           ? Expression.Constant(null, memberType)
           : Expression.Constant(constantValue);
 
       if (matchStringsCaseInsensitive && constExpr.Type == typeof(string)) {
         constExpr = BuildNullSafeToLowerExpression(constExpr);
+      }
+
+      if (memberType == typeof(byte[])) {
+        return BuildByteArrayComparison(predicate.Operator, member, constExpr);
       }
 
       switch (predicate.Operator) {
@@ -176,6 +185,48 @@ namespace System.Data.Fuse.LinqSupport {
       return FieldPredicate.DeserializeArrayForNetFramework(valueSerialized, elementType);
     }
 #endif
+
+    /// <summary>
+    /// Deserializes the value for a byte[] field (e.g. 'RowVersion').
+    /// Beside the regular (base64-string) representation, a plain JSON number is accepted
+    /// and interpreted as numeric rowversion (8 bytes, big-endian like SQL Server 'rowversion').
+    /// </summary>
+    private static byte[] DeserializeByteArray(string valueSerialized) {
+      if (string.IsNullOrEmpty(valueSerialized) || valueSerialized == "null") {
+        return null;
+      }
+      string trimmed = valueSerialized.Trim();
+      if (trimmed.Length > 0 && char.IsDigit(trimmed[0])) {
+        ulong numericValue = ulong.Parse(trimmed, System.Globalization.CultureInfo.InvariantCulture);
+        return ByteArrayComparison.FromUInt64(numericValue);
+      }
+      return (byte[])DeserializeScalar(trimmed, typeof(byte[]));
+    }
+
+    //=====================================================================
+    //  byte[] (e.g. 'RowVersion'): value-based comparison
+    //=====================================================================
+    private static Expression BuildByteArrayComparison(string @operator, Expression member, Expression constExpr) {
+      // The method is used for LINQ-to-Objects, EF/EF Core translate the node type to SQL directly
+      switch (@operator) {
+        case FieldOperators.Equal:
+          return Expression.Equal(member, constExpr, false, ByteArrayComparison.EqualMethod);
+        case FieldOperators.NotEqual:
+          return Expression.NotEqual(member, constExpr, false, ByteArrayComparison.NotEqualMethod);
+        case FieldOperators.Greater:
+          return Expression.GreaterThan(member, constExpr, false, ByteArrayComparison.GreaterMethod);
+        case FieldOperators.GreaterOrEqual:
+          return Expression.GreaterThanOrEqual(member, constExpr, false, ByteArrayComparison.GreaterOrEqualMethod);
+        case FieldOperators.Less:
+          return Expression.LessThan(member, constExpr, false, ByteArrayComparison.LessMethod);
+        case FieldOperators.LessOrEqual:
+          return Expression.LessThanOrEqual(member, constExpr, false, ByteArrayComparison.LessOrEqualMethod);
+        default:
+          throw new NotSupportedException(
+            "FieldOperator '" + @operator + "' is not supported for byte[] member " + member.ToString()
+          );
+      }
+    }
 
     private static Expression BuildNullSafeToLowerExpression(Expression expression) {
       return Expression.Condition(
