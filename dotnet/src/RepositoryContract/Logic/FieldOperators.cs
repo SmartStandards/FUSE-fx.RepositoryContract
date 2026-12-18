@@ -63,7 +63,9 @@ namespace System.Data.Fuse {
     public const string EndsWith = "*|";
 
     /// <summary>
-    /// Valid for all STRINGs
+    /// Valid for all STRINGs (substring match)
+    /// and for COLLECTION-typed fields (like tags or multi-value extension fields):
+    /// a match is given if the collection contains an element equal to the given value.
     /// (for other data types it will affect in matching 'GreaterOrEqual')
     /// </summary>
     public const string Contains = ">=";
