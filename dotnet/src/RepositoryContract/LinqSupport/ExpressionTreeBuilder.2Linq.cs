@@ -97,8 +97,9 @@ namespace System.Data.Fuse.LinqSupport {
       Type memberType = member.Type;
 
       // element membership for collection-typed fields (FieldOperators.Contains has the same value as GreaterOrEqual);
-      // only applied if the legacy 'GreaterOrEqual' interpretation is impossible for the type (backward compatibility)
-      if (predicate.Operator == FieldOperators.Contains && !SupportsGreaterOrEqual(memberType)) {
+      // only applied if the legacy 'GreaterOrEqual' interpretation is impossible for the type (backward compatibility);
+      // byte[] (e.g. 'RowVersion') is excluded, because it has a dedicated value-based comparison (see 'BuildByteArrayComparison')
+      if (predicate.Operator == FieldOperators.Contains && memberType != typeof(byte[]) && !SupportsGreaterOrEqual(memberType)) {
         Type collectionElementType = GetCollectionElementType(memberType);
         if (collectionElementType != null) {
           return BuildCollectionContains(member, collectionElementType, predicate.ValueSerialized, matchStringsCaseInsensitive);

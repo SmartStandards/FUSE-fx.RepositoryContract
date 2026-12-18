@@ -446,6 +446,11 @@ namespace System.Data.Fuse.LinqSupport {
       // CONTAINS: the source is the field (substring for strings, element membership for collections)
       if (TryGetFieldName(sourceExpression, out fieldName)) {
 
+        // byte[] (e.g. 'RowVersion'): the shared operator value would be evaluated as value-based 'GreaterOrEqual'
+        if (sourceExpression.Type == typeof(byte[])) {
+          return false;
+        }
+
         if (ReferencesParameter(elementExpression)) {
           return false;
         }

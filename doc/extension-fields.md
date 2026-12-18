@@ -160,6 +160,7 @@ On evaluation, an unescaped dotted name that is no navigation path is accepted a
 	`InvalidOperationException` (exactly as before).
 - `Contains` on a normal (non-extension) field keeps its legacy meaning (substring for strings, `GreaterOrEqual`
 	for comparable types); element semantics apply only to collection types, which were not supported before.
+	`byte[]` (e.g. `RowVersion`) is excluded and keeps its value-based comparison (`>=` = `GreaterOrEqual`).
 - All previously supported LINQ expressions produce identical trees, results and exceptions
 	(pinned by `BackwardCompatibilityTests`).
 

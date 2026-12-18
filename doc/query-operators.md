@@ -43,6 +43,10 @@ with the same `FieldName` - there is **no** implicit OR for the same field. Use 
 - Collection-typed fields (well-known or extension) support element membership:
   `x.Tags.Contains("a")`, `Enumerable.Contains(x.Tags, "a")`, `x.GetField<string[]>("Labels").Contains("a")`
   are translated into `FieldOperators.Contains` (element semantics).
+- `byte[]` fields (e.g. `RowVersion`) are **not** treated as collections: all comparison operators (including
+  `>=`, which shares its value with `Contains`) compare the arrays by value (unsigned, big-endian; a plain number
+  is accepted as numeric rowversion). Element membership on a `byte[]` field (`x.RowVersion.Contains(b)`) raises a
+  `NotSupportedException` in LINQ -> tree.
 - Tree -> LINQ (`BuildLinqExpressionFromTree`, used by in-memory/LINQ based repositories) resolves a bracketed
   segment - or, as fallback for hand-written trees, a segment which is not a property - through the entity's
   `GetField<object>(name)` method or string indexer and evaluates it via `ExtensionFieldEvaluator`

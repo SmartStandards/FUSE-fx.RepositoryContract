@@ -85,6 +85,48 @@ namespace System.Data.Fuse.LinqSupport {
     }
 
     // --------------------------------------------------------------------
+    // Interaction with the element membership for collection-typed fields
+    // ('FieldOperators.Contains' has the same value as 'GreaterOrEqual')
+    // --------------------------------------------------------------------
+
+    public class EntityWithIntArray {
+      public int Id { get; set; }
+      public int[] Numbers { get; set; }
+    }
+
+    [TestMethod]
+    public void ByteArray_ContainsOperator_IsValueBasedGreaterOrEqual_NotElementMembership() {
+      CollectionAssert.AreEqual(new[] { 3, 4, 5, 6 }, FilterInMemory(FieldPredicate.Contains("RowVersion", Rv(200))));
+      CollectionAssert.AreEqual(new[] { 3, 4, 5, 6 }, FilterInMemory(FieldPredicate.GreaterOrEqual("RowVersion", 200UL)));
+    }
+
+    [TestMethod]
+    public void ByteArray_ElementMembershipInLambda_IsNotSupported() {
+      // would otherwise be translated into the value-based comparison 'RowVersion >= 1'
+      Assert.ThrowsException<NotSupportedException>(
+        () => ExpressionTreeMapper.BuildTreeFromLinqExpression<VersionedEntity>((x) => x.RowVersion.Contains((byte)1))
+      );
+      Assert.ThrowsException<NotSupportedException>(
+        () => ExpressionTreeMapper.BuildTreeFromLinqExpression<VersionedEntity>((x) => Enumerable.Contains(x.RowVersion, (byte)1))
+      );
+    }
+
+    [TestMethod]
+    public void OtherArrays_ContainsOperator_StillUsesElementMembership() {
+      List<EntityWithIntArray> entities = new List<EntityWithIntArray> {
+        new EntityWithIntArray { Id = 1, Numbers = new[] { 1, 200 } },
+        new EntityWithIntArray { Id = 2, Numbers = new[] { 300 } },
+        new EntityWithIntArray { Id = 3, Numbers = null }
+      };
+
+      Expression<Func<EntityWithIntArray, bool>> expr = ExpressionTreeMapper.BuildLinqExpressionFromTree<EntityWithIntArray>(
+        ExpressionTree.And(FieldPredicate.Contains("Numbers", 200)), false
+      );
+
+      CollectionAssert.AreEqual(new[] { 1 }, entities.Where(expr.Compile()).Select(e => e.Id).ToArray());
+    }
+
+    // --------------------------------------------------------------------
     // EF Core (translated to SQL, executed on SQLite)
     // --------------------------------------------------------------------
 
