@@ -398,6 +398,49 @@ namespace System.Data.Fuse {
       };
     }
 
+    /// <summary>
+    /// Creates an 'in'-predicate: a match is given if the field equals
+    /// at least one of the given values.
+    /// </summary>
+    /// <param name="fieldName">The name of the field.</param>
+    /// <param name="values">
+    /// The values to match against (any collection, e.g. array or list).
+    /// A single string is treated as ONE value (not as a sequence of chars).
+    /// </param>
+    public static FieldPredicate In(string fieldName, System.Collections.IEnumerable values) {
+      if (values == null) {
+        throw new ArgumentNullException(nameof(values));
+      }
+      List<object> items = new List<object>();
+      if (values is string singleString) {
+        items.Add(singleString);
+      } else {
+        foreach (object item in values) {
+          items.Add(item);
+        }
+      }
+      object[] array = items.ToArray();
+      return new FieldPredicate() {
+        FieldName = fieldName,
+        Operator = FieldOperators.In,
+#if NETCOREAPP
+        ValueSerialized = System.Text.Json.JsonSerializer.Serialize(array),
+#else
+        ValueSerialized = SerializeArrayForNetFramework(array),
+#endif
+      };
+    }
+
+    /// <summary>
+    /// Creates an 'in'-predicate: a match is given if the field equals
+    /// at least one of the given values.
+    /// </summary>
+    /// <param name="fieldName">The name of the field.</param>
+    /// <param name="values">The values to match against.</param>
+    public static FieldPredicate In(string fieldName, params object[] values) {
+      return In(fieldName, (System.Collections.IEnumerable)values);
+    }
+
   }
 
 }
