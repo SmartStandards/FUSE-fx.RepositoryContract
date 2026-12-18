@@ -7,7 +7,7 @@ This files contains a version history including all changes relevant for semanti
 
 ## Upcoming Changes
 
-*(none)*
+ - **new Feature**: Byte Array Comparison + more FieldPredicate Factories.
 
 
 

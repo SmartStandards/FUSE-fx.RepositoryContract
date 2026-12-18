@@ -16,6 +16,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)convenience\RepositoryTypingFacade.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)convenience\[internal]\EntityToDisctionaryMapper.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)convenience\[internal]\ArrayOrderedResult.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ByteArrayComparison.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ExpressionTreeBuilder.2Linq.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\RepositoryExpressionExtensions.Aggregation.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\RepositoryExpressionExtensions.Sorting.cs" />
