@@ -11,6 +11,12 @@ This files contains a version history including all changes relevant for semanti
 
 
 
+## v 3.1.4
+released **2026-12-31**, including:
+ - feat: share canonical predicate builder with schema-driven record access
+
+
+
 ## v 3.1.3
 released **2026-12-31**, including:
  - feat: expose canonical query and projection helpers for external repositories
