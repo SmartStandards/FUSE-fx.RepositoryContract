@@ -1585,3 +1585,5 @@ External implementers may and should use the public ExpressionTreeMapper, Select
 Native IUniversalRepository implementations are legitimate for schema-agnostic backends (e.g. JSON/document storage) where typed wrappers impose avoidable cost. Share the backend and query semantics with typed adapters; typed IRepository remains preferred for typed business contracts. Generic CLR helpers do not automatically provide native dictionary evaluation. Shared schema-driven untyped evaluation requires its own parity-tested FUSE helper, not separate provider-specific evaluators.
 
 - Native schema-driven filtering: use the three-argument ExpressionTreeMapper overload with a typed field-access expression factory. Do not fork operators or grouping. The backend owns schema validation and correct field type selection.
+
+- Schema-driven repositories may use the public field-access overloads of ApplySorting and BuildSearchExpression, in addition to ExpressionTreeMapper. Preserve effective filterability metadata and use the shared sort grammar. Never duplicate scalar comparison or text parsing.

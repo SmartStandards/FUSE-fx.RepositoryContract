@@ -46,23 +46,9 @@ namespace System.Data.Fuse.LinqSupport {
       bool isFirst = true;
 
       for (int i = 0; i < sortedBy.Length; i++) {
-        string sortFieldRaw = sortedBy[i];
-
-        if (string.IsNullOrWhiteSpace(sortFieldRaw)) {
-          continue;
-        }
-
-        bool descending = false;
-        string propertyPath = sortFieldRaw.Trim();
-
-        if (propertyPath.Length > 0 && propertyPath[0] == _DescPrefix) {
-          descending = true;
-          propertyPath = propertyPath.Substring(1).Trim();
-        }
-
-        if (propertyPath.Length == 0) {
-          continue;
-        }
+        string propertyPath;
+        bool descending;
+        if (!TryParseSortField(sortedBy[i], out propertyPath, out descending)) { continue; }
 
         LambdaExpression selector = BuildOrGetSelectorLambda(typeof(TEntity), propertyPath);
 
@@ -116,23 +102,9 @@ namespace System.Data.Fuse.LinqSupport {
       bool isFirst = true;
 
       for (int i = 0; i < sortedBy.Length; i++) {
-        string sortFieldRaw = sortedBy[i];
-
-        if (string.IsNullOrWhiteSpace(sortFieldRaw)) {
-          continue;
-        }
-
-        bool descending = false;
-        string propertyPath = sortFieldRaw.Trim();
-
-        if (propertyPath.Length > 0 && propertyPath[0] == _DescPrefix) {
-          descending = true;
-          propertyPath = propertyPath.Substring(1).Trim();
-        }
-
-        if (propertyPath.Length == 0) {
-          continue;
-        }
+        string propertyPath;
+        bool descending;
+        if (!TryParseSortField(sortedBy[i], out propertyPath, out descending)) { continue; }
 
         LambdaExpression selector = BuildOrGetSelectorLambda(typeof(TEntity), propertyPath);
 
@@ -153,6 +125,53 @@ namespace System.Data.Fuse.LinqSupport {
       }
 
       return current;
+    }
+
+    /// <summary>
+    /// Applies canonical FUSE sorting with a schema-supplied typed selector.
+    /// The selector must be bound to the supplied parameter; schema visibility
+    /// and selector caching are the caller's responsibility.
+    /// </summary>
+    public static IEnumerable<TRecord> ApplySorting<TRecord>(
+      this IEnumerable<TRecord> entities, string[] sortedBy,
+      Func<ParameterExpression, string, Expression> fieldAccess
+    ) {
+      if (entities == null) { throw new ArgumentNullException(nameof(entities)); }
+      if (fieldAccess == null) { throw new ArgumentNullException(nameof(fieldAccess)); }
+      if (sortedBy == null) { return entities; }
+      IOrderedEnumerable<TRecord> ordered = null;
+      foreach (string raw in sortedBy) {
+        string path;
+        bool descending;
+        if (!TryParseSortField(raw, out path, out descending)) { continue; }
+        ParameterExpression parameter = Expression.Parameter(typeof(TRecord), "record");
+        Expression body = fieldAccess(parameter, path);
+        LambdaExpression selector = Expression.Lambda(body, parameter);
+        if (ordered == null) {
+          string method = "OrderBy";
+          if (descending) { method = "OrderByDescending"; }
+          ordered = ApplyEnumerableOrderMethod(entities, selector, method);
+        } else {
+          string method = "ThenBy";
+          if (descending) { method = "ThenByDescending"; }
+          ordered = ApplyEnumerableThenMethod(ordered, selector, method);
+        }
+      }
+      if (ordered == null) { return entities; }
+      return ordered;
+    }
+
+    /// <summary>Parses the shared FUSE sort-field grammar.</summary>
+    public static bool TryParseSortField(string raw, out string path, out bool descending) {
+      path = string.Empty;
+      descending = false;
+      if (string.IsNullOrWhiteSpace(raw)) { return false; }
+      path = raw.Trim();
+      if (path[0] == _DescPrefix) {
+        descending = true;
+        path = path.Substring(1).Trim();
+      }
+      return path.Length != 0;
     }
 
     /// <summary>

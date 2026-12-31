@@ -49,3 +49,7 @@ The exposed helpers above are CLR-generic; they are not yet a schema-driven dict
 ## Schema-driven filter access
 
 The additive three-argument `ExpressionTreeMapper.BuildLinqExpressionFromTree<TRecord>` overload accepts a typed field-access expression factory. It uses the same grouping and operator implementation as the CLR overload. Native repositories supply schema-validated field expressions, including correct nullable CLR scalar types; they must not implement an independent predicate interpreter. Text search, sorting and extension-field-specific behavior still require separate parity validation.
+
+### Schema-driven sorting and textual search
+
+The public ApplySorting overload accepts a typed field-access expression factory and shares the original sort grammar and LINQ ordering methods. BuildSearchExpression accepts an explicit array of eligible field names and Filterability values plus the same expression factory. It uses the original scalar parsing and property comparison logic. Schema-driven consumers must supply accurate effective filterability metadata; a schema that does not encode CLR annotation fallback cannot establish complete text-search parity. No runtime type generation is required. Cache compiled expressions within the schema lifetime, not globally by record CLR type.

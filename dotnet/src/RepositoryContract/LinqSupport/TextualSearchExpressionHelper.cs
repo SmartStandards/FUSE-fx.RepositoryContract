@@ -103,6 +103,34 @@ namespace System.Data.Fuse.LinqSupport {
     }
 
     /// <summary>
+    /// Builds a canonical search predicate for schema-described records.
+    /// The caller supplies eligible fields and their filterability; the same
+    /// parsing, null handling and property comparisons as CLR search are used.
+    /// </summary>
+    public static Expression<Func<TRecord, bool>> BuildSearchExpression<TRecord>(
+      string searchString, KeyValuePair<string, Filterability>[] fields,
+      Func<ParameterExpression, string, Expression> fieldAccess
+    ) {
+      if (fields == null) { throw new ArgumentNullException(nameof(fields)); }
+      if (fieldAccess == null) { throw new ArgumentNullException(nameof(fieldAccess)); }
+      ParameterExpression parameter = Expression.Parameter(typeof(TRecord), "record");
+      if (string.IsNullOrWhiteSpace(searchString)) {
+        return Expression.Lambda<Func<TRecord, bool>>(Expression.Constant(true), parameter);
+      }
+      Expression combined = null;
+      foreach (KeyValuePair<string, Filterability> field in fields) {
+        if (field.Value == Filterability.None) { continue; }
+        Expression access = fieldAccess(parameter, field.Key);
+        Expression current = TryBuildPropertyExpression(access, GetNonNullableType(access.Type), field.Value, searchString);
+        if (current == null) { continue; }
+        if (combined == null) { combined = current; }
+        else { combined = Expression.OrElse(combined, current); }
+      }
+      if (combined == null) { combined = Expression.Constant(false); }
+      return Expression.Lambda<Func<TRecord, bool>>(combined, parameter);
+    }
+
+    /// <summary>
     /// Performs the type analysis without reading the analysis cache.
     /// </summary>
     private static FilterabilityInfo[] AnalyzeFilterabilityInfos(Type entityType) {
