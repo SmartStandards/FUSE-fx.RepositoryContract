@@ -11,6 +11,12 @@ This files contains a version history including all changes relevant for semanti
 
 
 
+## v 3.1.3
+released **2026-12-31**, including:
+ - feat: expose canonical query and projection helpers for external repositories
+
+
+
 ## v 3.1.2
 released **2026-12-31**, including:
  - docs: define synchronous repository replication epic
