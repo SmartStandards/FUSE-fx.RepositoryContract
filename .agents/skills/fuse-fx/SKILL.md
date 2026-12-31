@@ -1576,3 +1576,10 @@ Above all:
 > **Preserve the FUSE contract, preserve data, preserve strong typing
 > where possible, and hide backend complexity without hiding semantic
 > truth.**
+
+
+## Public helpers for external repository implementers
+
+External implementers may and should use the public ExpressionTreeMapper, SelectorMapper, EntityToDictionaryMapper<TEntity>, existing sorting/paging, textual search and ConversionHelper APIs. They are supported shared infrastructure, not private implementation details. Preserve their behavior and signatures; use the original helpers instead of duplicating query semantics. See [repository implementation helpers](../../../doc/repository-implementation-helpers.md).
+
+Native IUniversalRepository implementations are legitimate for schema-agnostic backends (e.g. JSON/document storage) where typed wrappers impose avoidable cost. Share the backend and query semantics with typed adapters; typed IRepository remains preferred for typed business contracts. Generic CLR helpers do not automatically provide native dictionary evaluation. Shared schema-driven untyped evaluation requires its own parity-tested FUSE helper, not separate provider-specific evaluators.

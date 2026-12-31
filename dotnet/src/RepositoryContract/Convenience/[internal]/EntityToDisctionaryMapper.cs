@@ -11,7 +11,7 @@ namespace System.Data.Fuse.Convenience {
   /// Creates Key-Value-Pairs (for Dictionaries) from entity instances
   /// </summary>
   /// <typeparam name="TEntity"></typeparam>
-  internal sealed class EntityToDictionaryMapper<TEntity> where TEntity : class {
+  public sealed class EntityToDictionaryMapper<TEntity> where TEntity : class {
 
     /// <summary>
     /// Caches compiled property getters per property name for the given TEntity.

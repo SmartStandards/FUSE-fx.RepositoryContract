@@ -474,3 +474,7 @@ Einige Methoden akzeptieren searchExpression als **String**. Dies ist **nur zul�
 - **FieldOperators**: Konstanten f체r Operatoren;      einige **datentypabh채ngig** (z. B. <= = *SubstringOf* f체r Strings). Enth채lt in f체r      Array-Matches. [GitHub](https://raw.githubusercontent.com/SmartStandards/FUSE-fx.RepositoryContract/refs/heads/master/dotnet/src/RepositoryContract/Logic/FieldOperators.cs)
 
 ![img](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAdCAYAAACjbey/AAAABGdBTUEAALGPC/xhBQAAAAlwSFlzAAAOwgAADsIBFShKgAAAABp0RVh0U29mdHdhcmUAUGFpbnQuTkVUIHYzLjUuMTAw9HKhAAAAMUlEQVRIS2P4TyFgoFD//1ED/o+GATARjaYDaoQBAwPDf4rwaHYeTYmjuRGcCygukQAAKQla9U4a5wAAAABJRU5ErkJggg==)
+
+## Public helpers for external repository implementations
+
+See [Public repository implementation helpers](repository-implementation-helpers.md) for supported query, projection and key helpers, and guidance for native universal repositories.

@@ -7,7 +7,7 @@ using System.Reflection;
 
 namespace System.Data.Fuse.Convenience {
 
-  internal static class SelectorMapper {
+  public static class SelectorMapper {
 
     //produces a system.Linq.Expression that represents selecting the given fields from TEntity
     public static Expression<Func<TEntity, TEntity>> CreateDynamicSelectorExpression<TEntity>(string[] selectedFieldNames) {

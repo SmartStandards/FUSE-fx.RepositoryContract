@@ -85,3 +85,10 @@ Active FUSE-fx core repositories and clone URLs:
 Currently excluded from the active core map: `FUSE-fx.DynDB-SQL`, `FUSE-fx.WordpressHost`, `json-flatfile-datastore.FUSE-fx`, and `LiteDB.FUSE-fx`. Those repositories may still have local skills, but they should not drive assumptions for active core development unless the current task is explicitly inside them.
 
 When a task references another FUSE-fx package, first check whether the sibling repository exists locally, then read its repository-specific skill before inspecting README, docs, solution, and project files. If a referenced FUSE-fx repository is missing locally, suggest cloning it only when the missing source details are necessary for the task.
+
+
+## Public helpers for external repository implementers
+
+External implementers may and should use the public ExpressionTreeMapper, SelectorMapper, EntityToDictionaryMapper<TEntity>, existing sorting/paging, textual search and ConversionHelper APIs. They are supported shared infrastructure, not private implementation details. Preserve their behavior and signatures; use the original helpers instead of duplicating query semantics. See [repository implementation helpers](../../../doc/repository-implementation-helpers.md).
+
+Native IUniversalRepository implementations are legitimate for schema-agnostic backends (e.g. JSON/document storage) where typed wrappers impose avoidable cost. Share the backend and query semantics with typed adapters; typed IRepository remains preferred for typed business contracts. Generic CLR helpers do not automatically provide native dictionary evaluation. Shared schema-driven untyped evaluation requires its own parity-tested FUSE helper, not separate provider-specific evaluators.

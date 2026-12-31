@@ -10,7 +10,7 @@ using System.Globalization;
 
 namespace System.Data.Fuse.LinqSupport {
 
-  internal static partial class ExpressionTreeMapper {
+  public static partial class ExpressionTreeMapper {
 
     /// <summary>
     /// Rebuilds a LINQ Expression&lt;Func&lt;TEntity,bool&gt;&gt; from a FUSE ExpressionTree.

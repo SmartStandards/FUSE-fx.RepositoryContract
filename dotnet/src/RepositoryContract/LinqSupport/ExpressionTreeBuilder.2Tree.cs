@@ -7,7 +7,7 @@ using System.Reflection;
 
 namespace System.Data.Fuse.LinqSupport {
 
-  internal static partial class ExpressionTreeMapper {
+  public static partial class ExpressionTreeMapper {
 
     /// <summary>
     /// Builds a FUSE ExpressionTree from a given lambda predicate.
