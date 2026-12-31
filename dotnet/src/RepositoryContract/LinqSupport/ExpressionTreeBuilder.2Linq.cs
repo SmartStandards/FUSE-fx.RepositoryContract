@@ -22,7 +22,7 @@ namespace System.Data.Fuse.LinqSupport {
 
       ParameterExpression param = Expression.Parameter(typeof(TEntity), "p");
 
-      Expression body = BuildExpressionFromNode(tree, param, matchStringsCaseInsensitive);
+      Expression body = BuildExpressionFromNode(tree, param, matchStringsCaseInsensitive, null);
 
       if (body == null) {
         body = Expression.Constant(true);
@@ -31,10 +31,27 @@ namespace System.Data.Fuse.LinqSupport {
       return Expression.Lambda<Func<TEntity, bool>>(body, param);
     }
 
+    /// <summary>
+    /// Builds the canonical FUSE predicate using a caller-supplied typed field accessor.
+    /// Intended for schema-driven repositories whose records are not CLR entity instances.
+    /// The accessor must return the actual declared field type (including nullable value types)
+    /// and validate schema visibility. Grouping and operators remain owned by FUSE.
+    /// </summary>
+    public static Expression<Func<TRecord, bool>> BuildLinqExpressionFromTree<TRecord>(
+      ExpressionTree tree, bool matchStringsCaseInsensitive,
+      Func<ParameterExpression, string, Expression> fieldAccess
+    ) {
+      if (tree == null) { throw new ArgumentNullException(nameof(tree)); }
+      if (fieldAccess == null) { throw new ArgumentNullException(nameof(fieldAccess)); }
+      ParameterExpression parameter = Expression.Parameter(typeof(TRecord), "record");
+      Expression body = BuildExpressionFromNode(tree, parameter, matchStringsCaseInsensitive, fieldAccess);
+      return Expression.Lambda<Func<TRecord, bool>>(body, parameter);
+    }
+
     //=====================================================================
     //  Rebuild tree recursively
     //=====================================================================
-    private static Expression BuildExpressionFromNode(ExpressionTree node, ParameterExpression param, bool matchStringsCaseInsensitive) {
+    private static Expression BuildExpressionFromNode(ExpressionTree node, ParameterExpression param, bool matchStringsCaseInsensitive, Func<ParameterExpression, string, Expression> fieldAccess) {
       Expression baseExpression = null;
 
       List<Expression> elements = new List<Expression>();
@@ -43,7 +60,7 @@ namespace System.Data.Fuse.LinqSupport {
       if (node.Predicates != null) {
         for (int i = 0; i < node.Predicates.Count; i++) {
           FieldPredicate pred = node.Predicates[i];
-          Expression expr = BuildPredicateExpression(pred, param, matchStringsCaseInsensitive);
+          Expression expr = BuildPredicateExpression(pred, param, matchStringsCaseInsensitive, fieldAccess);
           elements.Add(expr);
         }
       }
@@ -51,7 +68,7 @@ namespace System.Data.Fuse.LinqSupport {
       // Sub-trees → recursive group expressions
       if (node.SubTree != null) {
         for (int i = 0; i < node.SubTree.Count; i++) {
-          Expression sub = BuildExpressionFromNode(node.SubTree[i], param, matchStringsCaseInsensitive);
+          Expression sub = BuildExpressionFromNode(node.SubTree[i], param, matchStringsCaseInsensitive, fieldAccess);
           elements.Add(sub);
         }
       }
@@ -84,11 +101,16 @@ namespace System.Data.Fuse.LinqSupport {
     //=====================================================================
     // Build one predicate: FieldOperators.* + IN + string ops
     //=====================================================================
-    private static Expression BuildPredicateExpression(FieldPredicate predicate, ParameterExpression param, bool matchStringsCaseInsensitive) {
+    private static Expression BuildPredicateExpression(FieldPredicate predicate, ParameterExpression param, bool matchStringsCaseInsensitive, Func<ParameterExpression, string, Expression> fieldAccess) {
       string fieldName = predicate.FieldName;
 
-      bool isExtensionField;
-      Expression member = BuildFieldAccess(param, fieldName, out isExtensionField);
+      bool isExtensionField = false;
+      Expression member;
+      if (fieldAccess == null) {
+        member = BuildFieldAccess(param, fieldName, out isExtensionField);
+      } else {
+        member = fieldAccess(param, fieldName);
+      }
 
       if (isExtensionField) {
         return BuildExtensionFieldPredicate(member, predicate, matchStringsCaseInsensitive);
