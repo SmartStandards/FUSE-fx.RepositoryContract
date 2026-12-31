@@ -1,10 +1,10 @@
 {
-  "currentVersionWithSuffix": "3.1.4",
+  "currentVersionWithSuffix": "3.1.5",
   "releaseType": "",
-  "currentVersion": "3.1.4",
+  "currentVersion": "3.1.5",
   "currentMajor": 3,
   "currentMinor": 1,
-  "currentFix": 4,
+  "currentFix": 5,
   "previousVersion": "0.0.0",
   "changeGrade": "initial",
   "versionTimeInfo": "00:00:00",
