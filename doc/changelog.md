@@ -11,6 +11,12 @@ This files contains a version history including all changes relevant for semanti
 
 
 
+## v 3.1.6
+released **2027-01-01**, including:
+ - feat: add native synchronous typed and universal repository replication
+
+
+
 ## v 3.1.5
 released **2026-12-31**, including:
  - feat: share FUSE sorting and textual search with schema-driven records
