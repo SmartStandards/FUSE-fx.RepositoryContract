@@ -111,6 +111,39 @@ namespace System.Data.Fuse.Convenience.Caching {
       Assert.AreEqual(2, repo.GetEntities(null, null).Length);
     }
 
+    /// <summary>Strict expiration refreshes synchronously without waiting on a worker.</summary>
+    [TestMethod]
+    public void StrictExpiry_RefreshesWithDeterministicClock() {
+      DateTime now = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+      InMemoryRepository<TestEntity, int> inner = new InMemoryRepository<TestEntity, int>(this.CreateSchema());
+      CachedRepositoryOptions<TestEntity, int> options = new CachedRepositoryOptions<TestEntity, int>();
+      options.EnableQueryCacheOptIn = true;
+      options.ReadMode = CacheReadMode.Strict;
+      options.UtcClock = () => now;
+      options.AccessExtensionSeconds = new int[] { 5 };
+      CachedRepository<TestEntity, int> repo = new CachedRepository<TestEntity, int>(inner, options);
+      Assert.AreEqual(0, repo.Count(null));
+      inner.TryAddEntity(new TestEntity { Id = 1, Name = "A" });
+      Assert.AreEqual(0, repo.Count(null));
+      now = now.AddSeconds(6);
+      Assert.AreEqual(1, repo.Count(null));
+      Assert.AreEqual(2L, repo.CacheState.RefreshCount);
+    }
+
+    /// <summary>Resident cache entries must never exceed the configured capacity.</summary>
+    [TestMethod]
+    public void QueryCapacity_IsBounded() {
+      InMemoryRepository<TestEntity, int> inner = new InMemoryRepository<TestEntity, int>(this.CreateSchema());
+      CachedRepositoryOptions<TestEntity, int> options = new CachedRepositoryOptions<TestEntity, int>();
+      options.EnableQueryCacheOptIn = true;
+      options.MaxQueryCacheEntries = 2;
+      CachedRepository<TestEntity, int> repo = new CachedRepository<TestEntity, int>(inner, options);
+      for (int index = 0; index < 10; index++) {
+        repo.GetEntities(null, null, 1, index);
+        Assert.IsTrue(repo.CacheState.CachedQueryCount <= 2);
+      }
+    }
+
     private sealed class TestEntity {
       public int Id { get; set; }
       public string Name { get; set; }

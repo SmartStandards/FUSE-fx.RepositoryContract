@@ -9,7 +9,7 @@
     <Import_RootNamespace>System</Import_RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\CachedRepository.CacheEntry.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\RepositoryCacheCore.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\CachedRepository.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\[Configuration]\CachedRepositoryOptions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\[Configuration]\[Enums].cs" />

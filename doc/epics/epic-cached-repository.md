@@ -16,11 +16,11 @@ Status: **in progress; not release-ready**. Leading implementation ledger; origi
 | ID | Priority | Status | Acceptance / findings |
 |---|---|---|---|
 | C01 | P0 | Implemented, build pending | Merge master; align default limit 500; preserve missing key positions by delegating key reads. |
-| C02 | P0 | Partial | Strict refresh deadlock removed by synchronous refresh under entry lock. Background generation cleanup guarded. Remaining: bounded key TTL, single-flight race and invalidation fencing, safe snapshots, deterministic clock. |
+| C02 | P0 | Partial | Shared bounded cache core; strict wait releases lock, detached entries cannot publish, deterministic clock, hard absolute expiry, bounded background concurrency. Remaining: key cache integration, mutable result/input snapshots, eviction during active reads and concurrency stress tests. |
 | C03 | P0 | Partial | Length-prefixed query keys use actual predicate values, not debug strings. Projection/key cache temporarily bypassed. Remaining: snapshot mutable request inputs, canonical ordering, projection completeness, composite key parity. |
 | C04 | P0 | Partial | Unsafe patching replaced by conservative invalidation after authoritative writes. Remaining: concurrent write/read fencing, generated key and AutoValue tests, safe scoped patching, paging, counts and key change. |
 | C05 | P1 | Open | Prefetch currently expires entries only; implement registered query plans, true prefetch and bounded refresh scheduling. |
-| C06 | P1 | Open | Public immutable CacheState missing; expected failure handling and logging incomplete. |
+| C06 | P1 | Partial | Immutable CacheState and failure counters implemented for queries. Key metrics and expected exception logging remain open. |
 | C07 | P2 | Proposed | Native universal decorator sharing a single internal cache engine, subject to scope review. |
 | C08 | P0 | Partial | Basic regression tests added; replace timing-based stale test with deterministic coordination. Build/test all targets, including net48. |
 | C09 | P1 | Open | Update documentation and FUSE skill to match verified behavior. |
@@ -31,8 +31,8 @@ Status: **in progress; not release-ready**. Leading implementation ledger; origi
 - Patch mode currently invalidates instead of patching. This is a conservative temporary behavior, not completion of the original performance requirement.
 - Decoupled mode intentionally permits stale data. It must not be used where read-after-write consistency is required.
 - Query values are currently exposed by reference; callers can mutate cached data. Define a snapshot/ownership policy before release.
-- Strict refresh no longer waits for a worker while holding its lock. Background workers still require robust generation/failure and invalidation fencing.
-- Prefetch and public metrics remain incomplete; logging calls in the original implementation were commented out.
+- Strict refresh joins through Monitor.Wait outside the backend execution; invalidation detaches entries and obsolete synchronous results retry. Eviction may cause duplicate concurrent loads; stress tests pending.
+- Prefetch remains incomplete; query diagnostics available. Background failures counted, logging/error reporting still pending.
 - Cache keys must not leak data or merge requests from different security contexts. No authorization mechanism is added by this feature.
 - No build or test execution has been verified in this increment.
 
@@ -41,3 +41,7 @@ Status: **in progress; not release-ready**. Leading implementation ledger; origi
 ### 2027-01-01 — Stabilization increment 1
 
 Master merged into CacheRepo (821d1a8). Original source audited. Removed unsafe unused key-cache and patching internals, preserved the public options, aligned query defaults, replaced ambiguous query key encoding, repaired strict refresh lock dependency, added positional-key and write/count invalidation regressions. Remaining tasks are tracked above; no milestone is marked fully verified without a successful build and tests.
+
+### 2027-01-01 — Stabilization increment 2
+
+Replaced the original nested entry and FIFO queue with a shared bounded LRU-style cache core. Backend calls run outside entry locks; detached entries cannot publish to replacements. Added hard absolute expiry, capped concurrent background refreshes, injectable UTC clock, and immutable diagnostic snapshots. Added deterministic strict-expiry and capacity regressions. Removed placeholder prefetch worker; actual registered-query prefetch remains open. Capacity must be positive; lifetime options are captured at construction. Automatic enablement now propagates CountAll failures instead of silently swallowing them; compatibility review pending. No build/test execution verified.

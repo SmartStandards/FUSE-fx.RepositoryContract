@@ -1,12 +1,8 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Reflection;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace System.Data.Fuse.Convenience.Caching {
 
@@ -19,24 +15,15 @@ namespace System.Data.Fuse.Convenience.Caching {
     private readonly CachedRepositoryOptions<TEntity, TKey> _Options;
 
 
-    private readonly ConcurrentDictionary<string, CacheEntry> _QueryCache;
-    private readonly ConcurrentQueue<string> _QueryCacheFifoKeys;
-
-    private readonly object _QueryCacheEvictionSync = new object();
-
-    private int _QueryCacheEnabledMode; // 0 unknown, 1 disabled, 2 enabled
+    private readonly RepositoryCacheCore<string> _Cache;
+    private readonly object _EnablementSync = new object();
+    private int _QueryCacheEnabledMode;
     private DateTime _QueryCacheEnabledModeCheckedUtc;
 
-    private int _PrefetchStarted; // 0 = false, 1 = true (bool not supported by Interlocked-Class!)
-
-    private long _HitCount;
-    private long _MissCount;
-    private long _RefreshCount;
-    private int _ActiveRefreshCount;
-
-    // DateTime atomar über Ticks speichern (UTC)
-    private long _LastRefreshAttemptUtcTicks;
-    private long _LastSuccessfulRefreshUtcTicks;
+    /// <summary>Returns an immutable cache diagnostic snapshot.</summary>
+    public RepositoryCacheState CacheState {
+      get { return _Cache.GetState(); }
+    }
 
     /// <summary>
     /// Creates a caching wrapper.
@@ -54,13 +41,11 @@ namespace System.Data.Fuse.Convenience.Caching {
       _Options = options;
 
 
-      _QueryCache = new ConcurrentDictionary<string, CacheEntry>(StringComparer.Ordinal);
-      _QueryCacheFifoKeys = new ConcurrentQueue<string>();
+      _Cache = new RepositoryCacheCore<string>(options.MaxQueryCacheEntries,
+        options.AccessExtensionSeconds, options.UseAbsoluteMaxLifetime,
+        options.AbsoluteMaxLifetime, options.MaxBackgroundRefreshes,
+        options.UtcClock, StringComparer.Ordinal);
 
-      _QueryCacheEnabledMode = 0;
-      _QueryCacheEnabledModeCheckedUtc = DateTime.MinValue;
-
-      this.TryStartPrefetchIfRequested();
     }
 
     /// <summary>
@@ -78,7 +63,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public EntityRef<TKey>[] GetEntityRefs(ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0) {
-      this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityRefs", filter, null, null, sortedBy, limit, skip);
 
       EntityRef<TKey>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
@@ -91,7 +75,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public EntityRef<TKey>[] GetEntityRefsBySearchExpression(string searchExpression, string[] sortedBy, int limit = 500, int skip = 0) {
-      this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityRefsBySearchExpression", null, searchExpression, null, sortedBy, limit, skip);
 
       EntityRef<TKey>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
@@ -110,7 +93,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public TEntity[] GetEntities(ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0) {
-      this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntities", filter, null, null, sortedBy, limit, skip);
 
       TEntity[] result = this.TryGetOrLoadQuery(cacheKey, () => {
@@ -123,7 +105,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public TEntity[] GetEntitiesBySearchExpression(string searchExpression, string[] sortedBy, int limit = 500, int skip = 0) {
-      this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntitiesBySearchExpression", null, searchExpression, null, sortedBy, limit, skip);
 
       TEntity[] result = this.TryGetOrLoadQuery(cacheKey, () => {
@@ -142,7 +123,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public Dictionary<string, object>[] GetEntityFields(ExpressionTree filter, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0) {
-      this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityFields", filter, null, includedFieldNames, sortedBy, limit, skip);
 
       Dictionary<string, object>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
@@ -155,7 +135,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public Dictionary<string, object>[] GetEntityFieldsBySearchExpression(string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0) {
-      this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityFieldsBySearchExpression", null, searchExpression, includedFieldNames, sortedBy, limit, skip);
 
       Dictionary<string, object>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
@@ -175,12 +154,10 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public int CountAll() {
-      this.TryStartPrefetchIfRequested();
       return _InnerRepository.CountAll();
     }
 
     public int Count(ExpressionTree filter) {
-      this.TryStartPrefetchIfRequested();
 
       if (this.IsQueryCacheEnabled()) {
         string cacheKey = this.BuildQueryKey("Count", filter, null, null, null, 0, 0);
@@ -195,7 +172,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     public int CountBySearchExpression(string searchExpression) {
-      this.TryStartPrefetchIfRequested();
 
       if (this.IsQueryCacheEnabled()) {
         string cacheKey = this.BuildQueryKey("CountBySearchExpression", null, searchExpression, null, null, 0, 0);
@@ -288,73 +264,25 @@ namespace System.Data.Fuse.Convenience.Caching {
       AddEntity = 4
     }
 
-    private void TryStartPrefetchIfRequested() {
-      if (_PrefetchStarted == 1) {
-        return;
-      }
-
-      if ((_Options.PrefetchTrigger & PrefetchTrigger.OnStart) == PrefetchTrigger.OnStart) {
-
-        if (Interlocked.Exchange(ref _PrefetchStarted, 1) == 1) {
-          return;
-        }
-
-        // Prefetch starten
-        this.QueueBackgroundRefreshAllQueriesBestEffort("Prefetch.OnStart");
-      }
-    }
-
+    /// <summary>Evaluates automatic cache enablement at most once per 30 seconds.</summary>
     private bool IsQueryCacheEnabled() {
       if (_Options.EnableQueryCacheOptIn) {
         return true;
       }
-
-      DateTime nowUtc = DateTime.UtcNow;
-      if (_QueryCacheEnabledMode != 0) {
-        if ((nowUtc - _QueryCacheEnabledModeCheckedUtc).TotalSeconds < 30) {
+      lock (_EnablementSync) {
+        DateTime now = _Options.UtcClock();
+        if (_QueryCacheEnabledMode != 0 &&
+          (now - _QueryCacheEnabledModeCheckedUtc).TotalSeconds < 30) {
           return _QueryCacheEnabledMode == 2;
         }
-      }
-
-      int countAll;
-      try {
-        countAll = _InnerRepository.CountAll();
-      }
-      catch (Exception ex) {
-        //DevLogger.LogError(ex);
+        int count = _InnerRepository.CountAll();
         _QueryCacheEnabledMode = 1;
-        _QueryCacheEnabledModeCheckedUtc = nowUtc;
-        return false;
+        if (count > _Options.AutoEnableQueryCacheAboveEntityCount) {
+          _QueryCacheEnabledMode = 2;
+        }
+        _QueryCacheEnabledModeCheckedUtc = now;
+        return _QueryCacheEnabledMode == 2;
       }
-
-      _QueryCacheEnabledModeCheckedUtc = nowUtc;
-      if (countAll > _Options.AutoEnableQueryCacheAboveEntityCount) {
-        _QueryCacheEnabledMode = 2;
-        return true;
-      }
-
-      _QueryCacheEnabledMode = 1;
-      return false;
-    }
-
-    private void IncrementHit() {
-      Interlocked.Increment(ref _HitCount);
-    }
-
-    private void IncrementMiss() {
-      Interlocked.Increment(ref _MissCount);
-    }
-
-    private void IncrementRefresh() {
-      Interlocked.Increment(ref _RefreshCount);
-    }
-
-    private void IncrementActiveRefresh() {
-      Interlocked.Increment(ref _ActiveRefreshCount);
-    }
-
-    private void DecrementActiveRefresh() {
-      Interlocked.Decrement(ref _ActiveRefreshCount);
     }
 
     /// <summary>Builds an unambiguous cache key without relying on debug formatting.</summary>
@@ -428,223 +356,12 @@ namespace System.Data.Fuse.Convenience.Caching {
       }
     }
 
+    /// <summary>Routes enabled queries through the shared bounded cache core.</summary>
     private T TryGetOrLoadQuery<T>(string cacheKey, Func<T> loader) {
-      bool queryCacheEnabled = this.IsQueryCacheEnabled();
-      if (!queryCacheEnabled) {
-        this.IncrementMiss();
+      if (!this.IsQueryCacheEnabled()) {
         return loader();
       }
-
-      CacheEntry entry = _QueryCache.GetOrAdd(cacheKey, (k) => {
-        CacheEntry created = new CacheEntry();
-        created.Value = null;
-        created.CreatedUtc = DateTime.UtcNow;
-        created.LastAccessUtc = DateTime.UtcNow;
-        created.Stage = 0;
-        created.Generation = 0;
-        created.IsRefreshing = false;
-        created.RefreshTask = null;
-        created.ExpiresUtc = this.ComputeNextExpiryUtc(created.CreatedUtc, created.Stage, created.CreatedUtc);
-        _QueryCacheFifoKeys.Enqueue(k);
-        this.EnforceQueryCacheLimit();
-        return created;
-      });
-
-      DateTime nowUtc = DateTime.UtcNow;
-
-      lock (entry.SyncRoot) {
-
-        entry.LastAccessUtc = nowUtc;
-
-        if (entry.Value != null) {
-          if (nowUtc <= entry.ExpiresUtc) {
-            entry.Stage = this.ComputeNextStage(entry.Stage);
-            entry.ExpiresUtc = this.ComputeNextExpiryUtc(entry.CreatedUtc, entry.Stage, nowUtc);
-            this.IncrementHit();
-            return (T)entry.Value;
-          }
-
-          // expired but has stale value
-          if (_Options.ReadMode == CacheReadMode.AllowStaleWhileRefresh) {
-            this.IncrementHit();
-            this.TryStartRefreshSingleFlight(entry, cacheKey, loader, nowUtc, "StaleWhileRefresh");
-            return (T)entry.Value;
-          }
-
-          // Strict reads must never wait for a worker that needs this lock.
-          // Refresh synchronously and invalidate any older background publication.
-          entry.Generation = entry.Generation + 1;
-        }
-
-        // Cold miss or strict refresh. Exceptions propagate to the caller.
-        this.IncrementMiss();
-
-        entry.IsRefreshing = true;
-        entry.Generation = entry.Generation + 1;
-
-        Interlocked.Exchange(ref _LastRefreshAttemptUtcTicks , nowUtc.Ticks);
-
-        this.IncrementRefresh();
-        this.IncrementActiveRefresh();
-
-        try {
-          T loaded = loader();
-          entry.Value = loaded;
-          entry.CreatedUtc = nowUtc;
-          entry.Stage = 0;
-          entry.ExpiresUtc = this.ComputeNextExpiryUtc(entry.CreatedUtc, entry.Stage, nowUtc);
-          entry.IsRefreshing = false;
-          entry.RefreshTask = null;
-
-          Interlocked.Exchange(ref _LastSuccessfulRefreshUtcTicks , DateTime.UtcNow.Ticks);
-          return loaded;
-        }
-        finally {
-          entry.IsRefreshing = false;
-          this.DecrementActiveRefresh();
-        }
-
-      }
-    }
-
-    private void TryStartRefreshSingleFlight<T>(CacheEntry entry, string cacheKey, Func<T> loader, DateTime nowUtc, string reason) {
-      if (entry.IsRefreshing) {
-        return;
-      }
-
-      entry.IsRefreshing = true;
-      entry.Generation = entry.Generation + 1;
-      int generation = entry.Generation;
-
-      Interlocked.Exchange(ref _LastRefreshAttemptUtcTicks, nowUtc.Ticks);
-
-      this.IncrementRefresh();
-      this.IncrementActiveRefresh();
-
-      Task refreshTask = Task.Factory.StartNew(() => {
-        try {
-          T loaded = loader();
-
-          lock (entry.SyncRoot) {
-            if (entry.Generation != generation) {
-              return;
-            }
-
-            entry.Value = loaded;
-            entry.CreatedUtc = DateTime.UtcNow;
-            entry.Stage = 0;
-            entry.ExpiresUtc = this.ComputeNextExpiryUtc(entry.CreatedUtc, entry.Stage, DateTime.UtcNow);
-            entry.IsRefreshing = false;
-            entry.RefreshTask = null;
-
-            Interlocked.Exchange(ref _LastSuccessfulRefreshUtcTicks, DateTime.UtcNow.Ticks);
-          }
-        }
-        catch (Exception ex) {
-
-          //DevLogger.LogError(ex);
-
-          lock (entry.SyncRoot) {
-            if (entry.Generation == generation) {
-              entry.IsRefreshing = false;
-              entry.RefreshTask = null;
-            }
-          }
-
-        }
-        finally {
-          this.DecrementActiveRefresh();
-        }
-      }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-
-      entry.RefreshTask = refreshTask;
-
-      //DevLogger.LogTrace(0, 99999, "Cache refresh started: " + reason + " key=" + cacheKey);
-    }
-
-    private DateTime ComputeNextExpiryUtc(DateTime createdUtc, int stage, DateTime nowUtc) {
-      int[] steps = _Options.AccessExtensionSeconds;
-      if (steps == null || steps.Length == 0) {
-        return nowUtc.AddSeconds(10);
-      }
-
-      int idx = stage;
-      if (idx < 0) {
-        idx = 0;
-      }
-      if (idx >= steps.Length) {
-        idx = steps.Length - 1;
-      }
-
-      DateTime next = nowUtc.AddSeconds(steps[idx]);
-
-      if (_Options.UseAbsoluteMaxLifetime) {
-        DateTime absoluteMax = createdUtc.Add(_Options.AbsoluteMaxLifetime);
-        if (next > absoluteMax) {
-          next = absoluteMax;
-        }
-      }
-
-      return next;
-    }
-
-    private int ComputeNextStage(int stage) {
-      int[] steps = _Options.AccessExtensionSeconds;
-      if (steps == null) {
-        return 0;
-      }
-      if (steps.Length <= 1) {
-        return 0;
-      }
-      if (stage < steps.Length - 1) {
-        return stage + 1;
-      }
-      return stage;
-    }
-
-    private void EnforceQueryCacheLimit() {
-      int max = _Options.MaxQueryCacheEntries;
-      if (max <= 0) {
-        return;
-      }
-
-      lock (_QueryCacheEvictionSync) {
-        while (_QueryCache.Count > max) {
-          string key;
-          if (!_QueryCacheFifoKeys.TryDequeue(out key)) {
-            break;
-          }
-          CacheEntry removed;
-          _QueryCache.TryRemove(key, out removed);
-        }
-      }
-    }
-
-    private void QueueBackgroundRefreshAllQueriesBestEffort(string reason) {
-      Task.Factory.StartNew(() => {
-        try {
-          string[] keys = _QueryCache.Keys.ToArray();
-          int i;
-          for (i = 0; i < keys.Length; i++) {
-            string key = keys[i];
-            CacheEntry entry;
-            if (!_QueryCache.TryGetValue(key, out entry)) {
-              continue;
-            }
-
-            lock (entry.SyncRoot) {
-              if (entry.Value != null) {
-                entry.ExpiresUtc = DateTime.UtcNow.AddSeconds(0);
-              }
-            }
-          }
-        }
-        catch (Exception ex) {
-          //DevLogger.LogError(ex);
-        }
-      }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-
-      //DevLogger.LogTrace(0, 99999, "Prefetch scheduled: " + reason);
+      return _Cache.Get(cacheKey, loader, _Options.ReadMode);
     }
 
     /// <summary>Invalidates cached results after an authoritative write.</summary>
@@ -682,21 +399,9 @@ namespace System.Data.Fuse.Convenience.Caching {
       }
     }
 
+    /// <summary>Detaches all previously cached query results.</summary>
     private void InvalidateAll(string reason) {
-
-      _QueryCache.Clear();
-
-      if ((_Options.PrefetchTrigger & PrefetchTrigger.OnInvalidate) == PrefetchTrigger.OnInvalidate) {
-        this.QueueBackgroundRefreshAllQueriesBestEffort("InvalidateAll." + reason);
-      }
-    }
-
-    private void InvalidateQueryCacheOnly(string reason) {
-      _QueryCache.Clear();
-
-      if ((_Options.PrefetchTrigger & PrefetchTrigger.OnInvalidate) == PrefetchTrigger.OnInvalidate) {
-        this.QueueBackgroundRefreshAllQueriesBestEffort("InvalidateQueries." + reason);
-      }
+      _Cache.Clear();
     }
 
   }

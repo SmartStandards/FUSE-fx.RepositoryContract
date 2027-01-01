@@ -25,6 +25,8 @@ namespace System.Data.Fuse.Convenience.Caching {
     private bool _EnableQueryCacheOptIn;
     private int _AutoEnableQueryCacheAboveEntityCount;
     private int _MaxQueryCacheEntries;
+    private int _MaxBackgroundRefreshes;
+    private Func<DateTime> _UtcClock;
 
     private Func<TEntity, TKey> _KeySelector;
     private string[] _KeyFieldNames;
@@ -104,6 +106,23 @@ namespace System.Data.Fuse.Convenience.Caching {
       set { _MaxQueryCacheEntries = value; }
     }
 
+    /// <summary>Maximum concurrent background refreshes per cache.</summary>
+    public int MaxBackgroundRefreshes {
+      get { return _MaxBackgroundRefreshes; }
+      set { _MaxBackgroundRefreshes = value; }
+    }
+
+    /// <summary>UTC clock used for deterministic expiry tests; configure before construction.</summary>
+    public Func<DateTime> UtcClock {
+      get { return _UtcClock; }
+      set {
+        if (value == null) {
+          throw new ArgumentNullException(nameof(value));
+        }
+        _UtcClock = value;
+      }
+    }
+
     /// <summary>
     /// Mandatory for best-effort patching of query results and key-cache.
     /// </summary>
@@ -144,6 +163,8 @@ namespace System.Data.Fuse.Convenience.Caching {
       _EnableQueryCacheOptIn = false;
       _AutoEnableQueryCacheAboveEntityCount = 200;
       _MaxQueryCacheEntries = 250;
+      _MaxBackgroundRefreshes = 4;
+      _UtcClock = () => DateTime.UtcNow;
 
       _KeySelector = null;
       _KeyFieldNames = new string[0];
