@@ -1,8 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2012/06/nuspec.xsd">
 	<metadata>
 		<id>FUSE-fx.RepositoryContract</id>
-		<version>0.7.1</version>
+		<version>3.1.6</version>
 		<title>FUSE-fx.RepositoryContract</title>
 		<authors>SmartStandards</authors>
 		<owners>SmartStandards</owners>
@@ -15,17 +15,34 @@
 		<icon>PackageIcon.png</icon>
 		<projectUrl>https://github.com/SmartStandards/FUSE-fx.RepositoryContract</projectUrl>
 		<dependencies>
-      <group targetFramework=".NETFramework4.8">
-        <dependency id="FUSE-fx.ModelReader" version="0.2.14" />
-        <dependency id="System.Linq.Dynamic.Core" version="1.4.3" />
+			<!-- (configuration for the Versioning-Util, which is not part of the xml-schema, because it's a pre-processor)
+			constraintLevel MIN (instead of SEM-SAFE): keeps the existing minimum-only constraints, no upper bounds for consumers
+			"KVU": {
+				"versioningTwins":[ ],
+				"dependencySync": {
+					"addMissing":true, "updateExisting":true, "allowDowngrades":true, "removeOrphaned":false,
+					"constraintLevel":"MIN",
+					"sources": [
+						{ "origin":"src\\RepositoryContract.net48\\RepositoryContract.net48.csproj", "targetFramework":".NETFramework4.8" },
+						{ "origin":"src\\RepositoryContract.net8.0\\RepositoryContract.net8.0.csproj", "targetFramework":"=" },
+						{ "origin":"src\\RepositoryContract.net10.0\\RepositoryContract.net10.0.csproj", "targetFramework":"=" }
+					]
+				}
+			} -->
+			<group targetFramework=".NETFramework4.8">
+				<dependency id="FUSE-fx.EntityAnnotations" version="4.2.2" />
+        <dependency id="FUSE-fx.ModelDescription" version="2.0.22" />
+        <dependency id="FUSE-fx.ModelReader" version="0.2.20" />
       </group>
-			<group targetFramework="net6.0">
-        <dependency id="FUSE-fx.ModelReader" version="0.2.14" />
-        <dependency id="System.Linq.Dynamic.Core" version="1.4.3" />
-			</group>
       <group targetFramework="net8.0">
-        <dependency id="FUSE-fx.ModelReader" version="0.2.14" />
-        <dependency id="System.Linq.Dynamic.Core" version="1.4.3" />
+        <dependency id="FUSE-fx.EntityAnnotations" version="4.2.0" />
+        <dependency id="FUSE-fx.ModelDescription" version="2.0.22" />
+        <dependency id="FUSE-fx.ModelReader" version="0.2.20" />
+      </group>
+      <group targetFramework="net10.0">
+        <dependency id="FUSE-fx.EntityAnnotations" version="4.2.0" />
+        <dependency id="FUSE-fx.ModelDescription" version="2.0.22" />
+        <dependency id="FUSE-fx.ModelReader" version="0.2.20" />
       </group>
 		</dependencies>
 	</metadata>
@@ -36,13 +53,13 @@
     <file src="dist\bin-net48\FUSE-fx.RepositoryContract.dll" target="lib/net48" />
     <file src="dist\bin-net48\FUSE-fx.RepositoryContract.xml" target="lib/net48" />
     <file src="dist\bin-net48\FUSE-fx.RepositoryContract.pdb" target="lib/net48" />
-		<!-- .NET 6.0 -->
-		<file src="dist\bin-net6.0\FUSE-fx.RepositoryContract.dll" target="lib/net6.0" />
-		<file src="dist\bin-net6.0\FUSE-fx.RepositoryContract.xml" target="lib/net6.0" />
-		<file src="dist\bin-net6.0\FUSE-fx.RepositoryContract.pdb" target="lib/net6.0" />
     <!-- .NET 8.0 -->
     <file src="dist\bin-net8.0\FUSE-fx.RepositoryContract.dll" target="lib/net8.0" />
     <file src="dist\bin-net8.0\FUSE-fx.RepositoryContract.xml" target="lib/net8.0" />
     <file src="dist\bin-net8.0\FUSE-fx.RepositoryContract.pdb" target="lib/net8.0" />
+    <!-- .NET 10.0 -->
+    <file src="dist\bin-net10.0\FUSE-fx.RepositoryContract.dll" target="lib/net10.0" />
+    <file src="dist\bin-net10.0\FUSE-fx.RepositoryContract.xml" target="lib/net10.0" />
+    <file src="dist\bin-net10.0\FUSE-fx.RepositoryContract.pdb" target="lib/net10.0" />
 	</files>
 </package>

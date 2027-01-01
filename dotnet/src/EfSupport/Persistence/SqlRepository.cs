@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
+using System.Data.Fuse.AutoValueSupport;
 using System.Data.Fuse.Convenience;
 using System.Data.Fuse.Ef.InstanceManagement;
 using System.Data.Fuse.Sql.InstanceManagement;
@@ -109,9 +110,15 @@ namespace System.Data.Fuse.Sql {
     #endregion
 
     private readonly IDbConnectionProvider _ConnectionProvider;
+
     private readonly bool _OwnsConnection;
     private readonly string _TableName = null;
     private readonly string _SchemaName = null;
+
+    private readonly Func<TEntity, TKey> _KeyExtractor;
+    private readonly AutoValueManager _AutoValueManager;
+    private IDbConnection _CurrentConnection;
+
     private string SchemaAndTableName => string.IsNullOrEmpty(_SchemaName) ? _TableName : $"{_SchemaName}.{_TableName}";
 
     public IDbConnectionProvider ConnectionProvider {
@@ -132,12 +139,17 @@ namespace System.Data.Fuse.Sql {
       string tableName = null,
       string schemaName = null
     ) {
+
+      EntitySchema schema = schemaRoot.GetSchema(typeof(TEntity).Name);
+
       _ConnectionProvider = connectionProvider;
       _SchemaRoot = schemaRoot;
       _OwnsConnection = false;
-      EntitySchema schema = _SchemaRoot.GetSchema(typeof(TEntity).Name);
-      this._TableName = string.IsNullOrEmpty(tableName) ? schema.NamePlural : tableName;
-      this._SchemaName = schemaName;
+      _AutoValueManager = new AutoValueManager(typeof(TEntity));
+      _KeyExtractor = ConversionHelper.GetKeyExtractor<TEntity, TKey>(_SchemaRoot);
+      _TableName = string.IsNullOrEmpty(tableName) ? schema.NamePlural : tableName;
+      _SchemaName = schemaName;
+
     }
 
     //[Obsolete("This overload is unsafe because it doesn't care about lifetime management of the connection!")]
@@ -149,6 +161,7 @@ namespace System.Data.Fuse.Sql {
 
     private static List<List<PropertyInfo>> _UniqueKeySets;
     private static List<PropertyInfo> _PrimaryKeySet;
+    private static Dictionary<string, bool> _DbGeneratedIdentityByPropertyName;
 
     protected List<List<PropertyInfo>> Keysets {
       get {
@@ -168,12 +181,40 @@ namespace System.Data.Fuse.Sql {
       }
     }
 
+    protected Dictionary<string, bool> DbGeneratedIdentityByPropertyName {
+      get {
+        if (_DbGeneratedIdentityByPropertyName == null) {
+          EntitySchema schema = GetSchemaRoot().GetSchema(typeof(TEntity).Name);
+          _DbGeneratedIdentityByPropertyName = schema.Fields.ToDictionary(
+            f => f.Name,
+            f => f.DbGeneratedIdentity,
+            StringComparer.OrdinalIgnoreCase
+          );
+        }
+        return _DbGeneratedIdentityByPropertyName;
+      }
+    }
+
     protected List<List<PropertyInfo>> InitUniqueKeySets() {
       return GetSchemaRoot().GetUniqueKeysetsProperties(typeof(TEntity));
     }
 
     protected List<PropertyInfo> InitPrimaryKeySet() {
       return GetSchemaRoot().GetPrimaryKeyProperties(typeof(TEntity)).ToList();
+    }
+
+    private decimal? GetHighestExistingValue(PropertyInfo propertyInfo) {
+      if (propertyInfo == null || _CurrentConnection == null) {
+        return null;
+      }
+
+      using (var command = _CurrentConnection.CreateCommand()) {
+        command.CommandText = $"SELECT MAX({propertyInfo.Name}) FROM {SchemaAndTableName}";
+        object result = command.ExecuteScalar();
+        return (result == null || result == DBNull.Value)
+          ? null
+          : (decimal?)Convert.ToDecimal(result);
+      }
     }
 
     #region " Helper Methods "
@@ -479,7 +520,7 @@ namespace System.Data.Fuse.Sql {
               if (keyFields.Count() == 1) {
                 entityRef.Key = value;
               } else {
-                //TODO
+                //TODO: Composite key handling
               }
             }
           } else {
@@ -667,12 +708,37 @@ namespace System.Data.Fuse.Sql {
         if (fieldSchema.SetabilityFlags == (int)Setability.Never) {
           continue; // Skip read-only fields
         }
+        if (fieldSchema.DbGeneratedIdentity) {
+          continue; // Skip DB-generated identity fields — SQL Server manages these via IDENTITY
+        }
         if (prop.CanRead) {
           fields[prop.Name] = prop.GetValue(entity);
         }
       }
 
       return fields;
+    }
+
+    private Dictionary<string, object> FilterUpdateFields(Dictionary<string, object> fields) {
+      Dictionary<string, object> filteredFields = new Dictionary<string, object>(fields);
+
+      foreach (PropertyInfo keyProp in PrimaryKeySet) {
+        filteredFields.Remove(keyProp.Name);
+      }
+
+      foreach (var field in fields.ToArray()) {
+        PropertyInfo propertyInfo = typeof(TEntity).GetProperty(field.Key);
+        if (propertyInfo == null) {
+          filteredFields.Remove(field.Key);
+          continue;
+        }
+
+        if (_AutoValueManager.ShouldPreserveValueOnUpdate(propertyInfo, field.Value, p => this.IsDatabaseIdentityProperty(p))) {
+          filteredFields.Remove(field.Key);
+        }
+      }
+
+      return filteredFields;
     }
 
     private Dictionary<string, object> ExtractNonKeyFieldsFromEntity(TEntity entity) {
@@ -683,7 +749,20 @@ namespace System.Data.Fuse.Sql {
         fields.Remove(keyProp.Name);
       }
 
+      foreach (PropertyInfo propertyInfo in typeof(TEntity).GetProperties()) {
+        if (!fields.ContainsKey(propertyInfo.Name)) continue;
+        if (_AutoValueManager.ShouldPreserveValueOnUpdate(propertyInfo, fields[propertyInfo.Name], p => this.IsDatabaseIdentityProperty(p))) {
+          fields.Remove(propertyInfo.Name);
+        }
+      }
+
       return fields;
+    }
+
+    private bool IsDatabaseIdentityProperty(PropertyInfo propertyInfo) {
+      return propertyInfo != null &&
+        DbGeneratedIdentityByPropertyName.TryGetValue(propertyInfo.Name, out bool isDbGeneratedIdentity) &&
+        isDbGeneratedIdentity;
     }
 
     #endregion
@@ -709,6 +788,7 @@ namespace System.Data.Fuse.Sql {
             }
           }
         }
+        bool foundByPrimaryKey = entityExists;
 
         // If not found by primary key, try unique keys
         if (!entityExists) {
@@ -751,6 +831,9 @@ namespace System.Data.Fuse.Sql {
 
         // Perform insert or update
         if (entityExists) {
+          if (!foundByPrimaryKey && !keyValues.All(v => v == null || v.Equals(Activator.CreateInstance(v.GetType())))) {
+            return null;
+          }
           // Update existing entity
           Dictionary<string, object> fields = ExtractNonKeyFieldsFromEntity(entity);
 
@@ -776,26 +859,32 @@ namespace System.Data.Fuse.Sql {
           return existingEntity;
         } else {
           // Insert new entity
-          Dictionary<string, object> fields = ExtractFieldsFromEntity(entity);
+          _CurrentConnection = connection;
+          try {
+            _AutoValueManager.ApplyValuesOnAdd(entity, this.GetHighestExistingValue, connection, p => this.IsDatabaseIdentityProperty(p));
+            Dictionary<string, object> fields = ExtractFieldsFromEntity(entity);
 
-          using (var command = connection.CreateCommand()) {
-            command.CommandText = BuildInsertSql(fields);
-            AddFieldParameters(command, fields);
+            using (var command = connection.CreateCommand()) {
+              command.CommandText = BuildInsertSql(fields);
+              AddFieldParameters(command, fields);
 
-            var insertedId = command.ExecuteScalar();
+              var insertedId = command.ExecuteScalar();
 
-            if (insertedId != null) {
-              if (PrimaryKeySet.Count == 1 && PrimaryKeySet[0].PropertyType == typeof(int)) {
-                insertedId = Convert.ToInt32(insertedId);
-                PropertyInfo keyProp = typeof(TEntity).GetProperty(PrimaryKeySet[0].Name);
-                if (keyProp != null && keyProp.CanWrite) {
-                  keyProp.SetValue(entity, insertedId);
+              if (insertedId != null) {
+                if (PrimaryKeySet.Count == 1 && PrimaryKeySet[0].PropertyType == typeof(int)) {
+                  insertedId = Convert.ToInt32(insertedId);
+                  PropertyInfo keyProp = typeof(TEntity).GetProperty(PrimaryKeySet[0].Name);
+                  if (keyProp != null && keyProp.CanWrite) {
+                    keyProp.SetValue(entity, insertedId);
+                  }
                 }
               }
-
             }
+
+            return entity;
+          } finally {
+            _CurrentConnection = null;
           }
-          return entity;
         }
       });
     }
@@ -821,6 +910,7 @@ namespace System.Data.Fuse.Sql {
             }
           }
         }
+        bool foundByPrimaryKey = entityExists;
 
         // If not found by primary key, check unique keys
         if (!entityExists) {
@@ -865,11 +955,11 @@ namespace System.Data.Fuse.Sql {
 
         // Perform insert or update
         if (entityExists) {
-          // Create a dictionary of non-key fields for update
-          Dictionary<string, object> updateFields = new Dictionary<string, object>(fields);
-          foreach (PropertyInfo keyProp in PrimaryKeySet) {
-            updateFields.Remove(keyProp.Name);
+          if (!foundByPrimaryKey && primaryKeyValues != null && !primaryKeyValues.All(v => v == null || v.Equals(Activator.CreateInstance(v.GetType())))) {
+            return null;
           }
+          // Create a dictionary of non-key fields for update
+          Dictionary<string, object> updateFields = FilterUpdateFields(fields);
 
           // Update existing entity
           using (var command = connection.CreateCommand()) {
@@ -892,20 +982,29 @@ namespace System.Data.Fuse.Sql {
           }
         } else {
           // Insert new entity
-          using (var command = connection.CreateCommand()) {
-            command.CommandText = BuildInsertSql(fields);
-            AddFieldParameters(command, fields);
-
-            command.ExecuteNonQuery();
-          }
-
-          // Create a new entity with the inserted fields
-          existingEntity = Activator.CreateInstance<TEntity>();
+          TEntity entity = Activator.CreateInstance<TEntity>();
           foreach (var field in fields) {
             PropertyInfo prop = typeof(TEntity).GetProperty(field.Key);
             if (prop != null && prop.CanWrite) {
-              prop.SetValue(existingEntity, field.Value);
+              prop.SetValue(entity, field.Value);
             }
+          }
+          _CurrentConnection = connection;
+          try {
+            _AutoValueManager.ApplyValuesOnAdd(entity, this.GetHighestExistingValue, connection, p => this.IsDatabaseIdentityProperty(p));
+            fields = ExtractFieldsFromEntity(entity);
+
+            using (var command = connection.CreateCommand()) {
+              command.CommandText = BuildInsertSql(fields);
+              AddFieldParameters(command, fields);
+
+              command.ExecuteNonQuery();
+            }
+
+            // Create a new entity with the inserted fields
+            existingEntity = entity;
+          } finally {
+            _CurrentConnection = null;
           }
         }
 
@@ -970,7 +1069,7 @@ namespace System.Data.Fuse.Sql {
       return RepositoryCapabilities.All;
     }
 
-    public TEntity[] GetEntities(ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0) {
+    public TEntity[] GetEntities(ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0) {
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
         List<TEntity> result = new List<TEntity>();
 
@@ -983,7 +1082,7 @@ namespace System.Data.Fuse.Sql {
             skip
           );
 
-          using (var reader = command.ExecuteReader()) {
+          using (IDataReader reader = command.ExecuteReader()) {
             while (reader.Read()) {
               result.Add(DataRowToEntity(reader));
             }
@@ -994,22 +1093,47 @@ namespace System.Data.Fuse.Sql {
       });
     }
 
+    /// <summary>
+    /// Loads entities by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     public TEntity[] GetEntitiesByKey(TKey[] keysToLoad) {
+
+      if (keysToLoad.Length == 0) {
+        return new TEntity[0];
+      }
+
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
-        if (keysToLoad.Length == 0) {
-          return new TEntity[0];
-        }
 
-        List<TEntity> result = new List<TEntity>();
+        //List<TEntity> result = new List<TEntity>();
+        TEntity[] result = new TEntity[keysToLoad.Length];
+        using (IDbCommand command = connection.CreateCommand()) {
 
-        using (var command = connection.CreateCommand()) {
-          command.CommandText = BuildSelectSql(true, BuildWhereClauseForKeys(keysToLoad));
-          AddKeysParameters(command, keysToLoad);
+          command.CommandText = this.BuildSelectSql(true, this.BuildWhereClauseForKeys(keysToLoad));
+          this.AddKeysParameters(command, keysToLoad);
 
-          using (var reader = command.ExecuteReader()) {
+          using (IDataReader reader = command.ExecuteReader()) {
+
+            //while (reader.Read()) {
+            //  TEntity entity = this.DataRowToEntity(reader);
+            //  result.Add(entity);
+            //}
+            //TODO: BUG!! aktuell werden nur die entities zurückgegeben, die existieren,
+            //            -> keine NULL-felder im array, pot. verdrehte Sortierung!  
+            // Lösung ist schon hier vvvvvvv - muss aber erst noch getestet werden...
+
+            //materialization-loop
             while (reader.Read()) {
-              result.Add(DataRowToEntity(reader));
+              TEntity loadedEntity = this.DataRowToEntity(reader);
+              TKey key = _KeyExtractor(loadedEntity);
+              ConversionHelper.SortIntoResultArray(result, loadedEntity, key, keysToLoad);
             }
+
           }
         }
 
@@ -1017,7 +1141,7 @@ namespace System.Data.Fuse.Sql {
       });
     }
 
-    public TEntity[] GetEntitiesBySearchExpression(string searchExpression, string[] sortedBy, int limit = 100, int skip = 0) {
+    public TEntity[] GetEntitiesBySearchExpression(string searchExpression, string[] sortedBy, int limit = 500, int skip = 0) {
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
         List<TEntity> result = new List<TEntity>();
 
@@ -1041,7 +1165,7 @@ namespace System.Data.Fuse.Sql {
       });
     }
 
-    public Dictionary<string, object>[] GetEntityFields(ExpressionTree filter, string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0) {
+    public Dictionary<string, object>[] GetEntityFields(ExpressionTree filter, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0) {
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
         List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
 
@@ -1065,7 +1189,7 @@ namespace System.Data.Fuse.Sql {
       });
     }
 
-    public EntityRef<TKey>[] GetEntityRefs(ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0) {
+    public EntityRef<TKey>[] GetEntityRefs(ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0) {
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
         TEntity[] entities = GetEntities(filter, sortedBy, limit, skip);
 
@@ -1076,18 +1200,32 @@ namespace System.Data.Fuse.Sql {
       });
     }
 
+    /// <summary>
+    /// Loads entity references by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     public EntityRef<TKey>[] GetEntityRefsByKey(TKey[] keysToLoad) {
-      return _ConnectionProvider.VisitCurrentConnection((connection) => {
-        TEntity[] entities = GetEntitiesByKey(keysToLoad);
 
-        return entities.Select(e => new EntityRef<TKey>(
-          e.GetValues(PrimaryKeySet).ToKey<TKey>(),
-          ConversionHelper.GetLabel(e, this.GetSchemaRoot())
-        )).ToArray();
-      });
+      //HACK: Materialisiert KOMPLETTE Entität und führt diese Methode ad-absodum!
+      //      Beim Umbau dran denken: NULL-Einträge für nicht-existierende Keys im Ergebnis-Array!!!
+      //      + _ContextInstanceProvider.VisitCurrentDbContext nutzen!!
+
+      return this.GetEntitiesByKey(keysToLoad).Select(
+        (e) => (
+          e == null ? null : new EntityRef<TKey>(
+            e.GetValues(PrimaryKeySet).ToKey<TKey>(),
+            ConversionHelper.GetLabel(e, this.GetSchemaRoot())
+          )
+        )
+      ).ToArray();
     }
 
-    public EntityRef<TKey>[] GetEntityRefsBySearchExpression(string searchExpression, string[] sortedBy, int limit = 100, int skip = 0) {
+    public EntityRef<TKey>[] GetEntityRefsBySearchExpression(string searchExpression, string[] sortedBy, int limit = 500, int skip = 0) {
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
         TEntity[] entities = GetEntitiesBySearchExpression(searchExpression, sortedBy, limit, skip);
 
@@ -1171,6 +1309,7 @@ namespace System.Data.Fuse.Sql {
 
     public TKey TryAddEntity(TEntity entity) {
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
+        _CurrentConnection = connection;
         try {
           // Check if the entity already exists
           object[] keySetValues = entity.GetValues(PrimaryKeySet);
@@ -1185,6 +1324,7 @@ namespace System.Data.Fuse.Sql {
 
           // If the entity does not exist, add it
           if (!entityExists) {
+            _AutoValueManager.ApplyValuesOnAdd(entity, this.GetHighestExistingValue, connection, p => this.IsDatabaseIdentityProperty(p));
             Dictionary<string, object> fields = ExtractFieldsFromEntity(entity);
 
             using (var command = connection.CreateCommand()) {
@@ -1198,6 +1338,8 @@ namespace System.Data.Fuse.Sql {
           }
         } catch (Exception) {
           // Ignore exceptions and return default(TKey)
+        } finally {
+          _CurrentConnection = null;
         }
 
         // If the entity already exists or if an error occurs, return default(TKey)
@@ -1316,10 +1458,7 @@ namespace System.Data.Fuse.Sql {
           // If the entity exists, update its fields
           if (existingEntity != null) {
             // Create a dictionary of non-key fields for update
-            Dictionary<string, object> updateFields = new Dictionary<string, object>(fields);
-            foreach (var keyField in keyFieldNames) {
-              updateFields.Remove(keyField);
-            }
+            Dictionary<string, object> updateFields = FilterUpdateFields(fields);
 
             using (var command = connection.CreateCommand()) {
               command.CommandText = BuildUpdateSql(updateFields, BuildWhereClauseForKey(keySetValues.ToKey<TKey>(), false));
@@ -1417,20 +1556,21 @@ namespace System.Data.Fuse.Sql {
               // Begin a transaction for the key update
               using (var transaction = connection.BeginTransaction()) {
                 try {
-                  // Insert a new entity with the new key and all fields
-                  using (var command = connection.CreateCommand()) {
-                    command.Transaction = transaction;
-                    command.CommandText = BuildInsertSql(fields);
-                    AddFieldParameters(command, fields);
-
-                    command.ExecuteNonQuery();
-                  }
 
                   // Delete the entity with the old key
                   using (var command = connection.CreateCommand()) {
                     command.Transaction = transaction;
                     command.CommandText = BuildDeleteSql(BuildWhereClauseForKey(currentKey, false));
                     AddKeyParameters(command, currentKey);
+
+                    command.ExecuteNonQuery();
+                  }
+
+                  // Insert a new entity with the new key and all fields
+                  using (var command = connection.CreateCommand()) {
+                    command.Transaction = transaction;
+                    command.CommandText = BuildInsertSql(fields);
+                    AddFieldParameters(command, fields);
 
                     command.ExecuteNonQuery();
                   }
@@ -1452,22 +1592,39 @@ namespace System.Data.Fuse.Sql {
       });
     }
 
+    /// <summary>
+    /// Loads entity fields by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <param name="includedFieldNames"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     public Dictionary<string, object>[] GetEntityFieldsByKey(TKey[] keysToLoad, string[] includedFieldNames) {
+
+      if (keysToLoad.Length == 0) {
+        return new Dictionary<string, object>[0];
+      }
+
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
-        if (keysToLoad.Length == 0) {
-          return new Dictionary<string, object>[0];
-        }
+
+        //TODO: BUG!! aktuell werden nur die entities zurückgegeben, die existieren,
+        //            -> keine NULL-felder im array, pot. verdrehte Sortierung!
+        // SIEHE EF VARIANTE - DIE IST SCHON SAUBER UMGESETZT!!!!!
 
         List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
 
-        using (var command = connection.CreateCommand()) {
+        using (IDbCommand command = connection.CreateCommand()) {
+
           command.CommandText = BuildSelectFieldsSql(
             includedFieldNames,
             BuildWhereClauseForKeys(keysToLoad)
           );
           AddKeysParameters(command, keysToLoad);
 
-          using (var reader = command.ExecuteReader()) {
+          using (IDataReader reader = command.ExecuteReader()) {
             while (reader.Read()) {
               result.Add(DataRowToDictionary(reader, includedFieldNames));
             }
@@ -1478,7 +1635,7 @@ namespace System.Data.Fuse.Sql {
       });
     }
 
-    public Dictionary<string, object>[] GetEntityFieldsBySearchExpression(string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0) {
+    public Dictionary<string, object>[] GetEntityFieldsBySearchExpression(string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0) {
       return _ConnectionProvider.VisitCurrentConnection((connection) => {
         List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
 

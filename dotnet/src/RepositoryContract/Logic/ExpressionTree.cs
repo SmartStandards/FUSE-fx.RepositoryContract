@@ -21,8 +21,13 @@ namespace System.Data.Fuse {
 
     /// <summary>
     /// Can contain ATOMIC predicates (FieldName~Value).
-    /// NOTE: If there is more than one predicate with the same FieldName in combination with
-    /// MatchAll=true, then this will lead to an subordinated OR-Expression dedicated to this field.
+    /// All predicates (and subtrees) are evaluated strictly according to 'MatchAll' -
+    /// this also applies to multiple predicates with the same FieldName (there is NO implicit
+    /// subordinated OR for the same field; use an explicit 'SubTree' with MatchAll=false instead).
+    /// NOTE: this is how all FUSE evaluators (ExpressionTreeMapper, legacy SQL compiler) have always behaved;
+    /// an older version of this comment wrongly stated an implicit OR (which only the debug-output of 'ToString()' shows).
+    /// A FieldName is a dot-separated navigation path; extension field names containing dots
+    /// are enclosed in brackets (e.g. '[Custom.Foo]', see 'ExtensionFieldName').
     /// </summary>
     public List<FieldPredicate> Predicates { get; set; } = new List<FieldPredicate>();
 
@@ -31,11 +36,18 @@ namespace System.Data.Fuse {
     #region " ToString() - for DEBUGGING "
 
     public override string ToString() {
+      // NOTE: the output format is kept 1:1 from earlier versions (backward compatibility);
+      // only null-valued 'Predicates' / 'SubTree' (which caused a NullReferenceException before) are tolerated now.
       var sb = new StringBuilder(500);
       int count = 0;
 
-      foreach (string fieldName in this.Predicates.Select((p) => p.FieldName).Distinct()) {
-        var pds = this.Predicates.Where((p) => p.FieldName == fieldName).Select((p) => p.ToString()).ToArray();
+      IEnumerable<FieldPredicate> predicates = this.Predicates;
+      if (predicates == null) {
+        predicates = new FieldPredicate[0];
+      }
+
+      foreach (string fieldName in predicates.Select((p) => p.FieldName).Distinct()) {
+        var pds = predicates.Where((p) => p.FieldName == fieldName).Select((p) => p.ToString()).ToArray();
         string consolidated;
         if (pds.Length == 0) {
           consolidated = pds[0];
@@ -55,7 +67,12 @@ namespace System.Data.Fuse {
         count++;
       }
 
-      foreach (ExpressionTree expre in this.SubTree) {
+      IEnumerable<ExpressionTree> subTrees = this.SubTree;
+      if (subTrees == null) {
+        subTrees = new ExpressionTree[0];
+      }
+
+      foreach (ExpressionTree expre in subTrees) {
         if (count > 1) {
           if (this.MatchAll) {
             sb.Append(" && ");

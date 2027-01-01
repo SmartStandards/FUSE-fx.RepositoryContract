@@ -9,17 +9,25 @@
     <Import_RootNamespace>System</Import_RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(MSBuildThisFileDirectory)convenience\Caching\[Configuration]\[Enums].cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)convenience\Caching\[Configuration]\CachedRepositoryOptions.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)convenience\Caching\CachedRepository.CacheEntry.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)convenience\Caching\CachedRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\CachedRepository.CacheEntry.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\CachedRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\[Configuration]\CachedRepositoryOptions.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\Caching\[Configuration]\[Enums].cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)AutoValueSupport\AutoValueManager.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\ConversionHelper.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)convenience\DataStoreExtensions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\ModelVsEntityDataStore.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)convenience\RepositoryTypingFacade.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)convenience\[internal]\EntityToDisctionaryMapper.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)convenience\[internal]\ArrayOrderedResult.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ByteArrayComparison.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ExpressionTreeBuilder.2Linq.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\SelectorMapper.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\RepositoryExpressionExtensions.Aggregation.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\RepositoryExpressionExtensions.Sorting.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)convenience\[internal]\SelectorMapper.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ExpressionTreeBuilder.2Tree.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\RepositoryExpressionExtensions.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\TextualSearchExpressionHelper.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)[Assembly].cs" />
     <Compile Include="$(MSBuildThisFileDirectory)[Store]\IRepoFactory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\RepoFactoryDataStore.cs" />
@@ -49,18 +57,24 @@
     <Compile Include="$(MSBuildThisFileDirectory)RepositoryCapabilities.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)IUniversalRepository.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)IRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\ReplicatingRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\ReplicatingUniversalRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\ReplicationSupport.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\ConversionExtensions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\QueryExtensions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)EntityRef[s].cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Logic\ExpressionTree.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Logic\FieldOperators.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Logic\FieldPredicate.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ExtensionFieldAccessorAnalyzer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Logic\ExtensionFieldName.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinqSupport\ExtensionFieldEvaluator.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\StringExtensions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)[Store]\InMemoryDataStore.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)[Store]\InMemoryModelVsEntityDataStore.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="$(MSBuildThisFileDirectory)convenience\Caching\[Configuration]\" />
+    <Folder Include="$(MSBuildThisFileDirectory)convenience\[internal]\" />
     <Folder Include="$(MSBuildThisFileDirectory)[Move2EntityAnnotations]\" />
   </ItemGroup>
 </Project>

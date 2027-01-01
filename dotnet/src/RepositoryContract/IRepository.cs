@@ -33,7 +33,7 @@ namespace System.Data.Fuse {
     /// <param name="skip"></param>
     /// <returns></returns>
     EntityRef<TKey>[] GetEntityRefs(
-      ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0
+      ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0
     );
 
     /// <summary>
@@ -48,9 +48,18 @@ namespace System.Data.Fuse {
     /// <param name="skip"></param>
     /// <returns></returns>
     EntityRef<TKey>[] GetEntityRefsBySearchExpression(
-      string searchExpression, string[] sortedBy, int limit = 100, int skip = 0
+      string searchExpression, string[] sortedBy, int limit = 500, int skip = 0
     );
 
+    /// <summary>
+    /// Loads entity references by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     EntityRef<TKey>[] GetEntityRefsByKey(
       TKey[] keysToLoad
     );
@@ -65,7 +74,7 @@ namespace System.Data.Fuse {
     /// <param name="skip"></param>
     /// <returns></returns>
     TEntity[] GetEntities(
-      ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0
+      ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0
     );
 
     /// <summary>
@@ -80,12 +89,18 @@ namespace System.Data.Fuse {
     /// <param name="skip"></param>
     /// <returns></returns>
     TEntity[] GetEntitiesBySearchExpression(
-      string searchExpression, string[] sortedBy, int limit = 100, int skip = 0
+      string searchExpression, string[] sortedBy, int limit = 500, int skip = 0
     );
 
-    /// <summary> </summary>
+    /// <summary>
+    /// Loads entities by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
     /// <param name="keysToLoad"></param>
-    /// <returns></returns>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     TEntity[] GetEntitiesByKey(
       TKey[] keysToLoad
     );
@@ -103,7 +118,7 @@ namespace System.Data.Fuse {
     /// <param name="skip"></param>
     /// <returns></returns>
     Dictionary<string, object>[] GetEntityFields(
-      ExpressionTree filter, string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0
+      ExpressionTree filter, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0
     );
 
     /// <summary>
@@ -121,9 +136,19 @@ namespace System.Data.Fuse {
     /// <param name="skip"></param>
     /// <returns></returns>
     Dictionary<string, object>[] GetEntityFieldsBySearchExpression(
-      string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0
+      string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0
     );
 
+    /// <summary>
+    /// Loads entity fields by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <param name="includedFieldNames"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     Dictionary<string, object>[] GetEntityFieldsByKey(
         TKey[] keysToLoad, string[] includedFieldNames
     );

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Data.Fuse.AutoValueSupport;
 using System.Data.Fuse.Convenience;
 #if !NETCOREAPP
 using System.Data.Entity;
@@ -10,9 +11,10 @@ using System.Data.ModelDescription;
 using System.Data.ModelDescription.Convenience;
 using System.Linq;
 using System.Reflection;
-using System.Linq.Dynamic.Core;
 using System.Linq.Expressions;
+using System.Collections.Concurrent;
 using System.Data.Fuse.Ef.InstanceManagement;
+using System.Data.Fuse.LinqSupport;
 #if !NETCOREAPP
 using System.Data.Fuse.WcfSupport;
 #endif
@@ -33,7 +35,7 @@ namespace System.Data.Fuse.Ef {
 
     private static SchemaRoot _SchemaRoot = null;
     public SchemaRoot GetSchemaRoot() {
-      //TODO: wollen wir so eine funktionalit�t �berhaupt hier,
+      //TODO: wollen wir so eine funktionalität überhaupt hier,
       //oder verzichten wir lifer auf den konstruktor ohne schema
       if (_SchemaRoot == null) {
         Type dbContextType = null;
@@ -47,6 +49,10 @@ namespace System.Data.Fuse.Ef {
 
     #endregion
 
+    private readonly Func<TEntity, TKey> _KeyExtractor;
+    private readonly AutoValueManager _AutoValueManager;
+    private DbContext _CurrentDbContext;
+
     private IDbContextInstanceProvider _ContextInstanceProvider;
     public IDbContextInstanceProvider ContextInstanceProvider {
       get {
@@ -54,28 +60,60 @@ namespace System.Data.Fuse.Ef {
       }
     }
 
+    private void CopyFields2PreservingAutoValues(Dictionary<string, object> fields, TEntity entity) {
+      foreach (var field in fields) {
+        PropertyInfo propertyInfo = typeof(TEntity).GetProperty(field.Key);
+        if (propertyInfo != null) {
+          object fieldValue = field.Value;
+#if NETCOREAPP
+          if (fieldValue != null && fieldValue.GetType() == typeof(JsonElement)) {
+            fieldValue = GetValue(propertyInfo, (JsonElement)fieldValue);
+          }
+#endif
+          if (_AutoValueManager.ShouldPreserveValueOnUpdate(propertyInfo, fieldValue, this.IsDatabaseIdentityProperty)) continue;
+          propertyInfo.SetValue(entity, fieldValue);
+        }
+      }
+    }
+
+    //wir gehen davon aus, dass wir dieses feature (was für die inmemory-variante gebaut wurde)
+    //hier bei EF nicht brauchen, denn statt im .net code wird der SQL-server strings ohnehin
+    //case-insensitive vergleichen, deshalb false. Diese Constante dient als dokumentation, damit
+    //im code unten nicht einfach nur hier und da mal ein unerklärtes 'false' steht...
+    private const bool _MatchStringsCaseInsensitive = false;
+
     public EfRepository(IDbContextInstanceProvider contextInstanceProvider) {
       _ContextInstanceProvider = contextInstanceProvider;
+      _AutoValueManager = new AutoValueManager(typeof(TEntity));
+      _KeyExtractor = ConversionHelper.GetKeyExtractor<TEntity, TKey>(this.GetSchemaRoot());
     }
 
     [Obsolete("This overload is unsave, because it doesnt care about lifetime management of the dbcontext!")]
     public EfRepository(DbContext dbContext) {
       _ContextInstanceProvider = new LongLivingDbContextInstanceProvider(dbContext);
+      _AutoValueManager = new AutoValueManager(typeof(TEntity));
+      _KeyExtractor = ConversionHelper.GetKeyExtractor<TEntity, TKey>(this.GetSchemaRoot());
     }
 
     public EfRepository(IDbContextInstanceProvider contextInstanceProvider, SchemaRoot schemaRoot) {
       _ContextInstanceProvider = contextInstanceProvider;
       _SchemaRoot = schemaRoot;
+      _AutoValueManager = new AutoValueManager(typeof(TEntity));
+      _KeyExtractor = ConversionHelper.GetKeyExtractor<TEntity, TKey>(_SchemaRoot);
     }
 
     [Obsolete("This overload is unsave, because it doesnt care about lifetime management of the dbcontext!")]
     public EfRepository(DbContext dbContext, SchemaRoot schemaRoot) {
       _ContextInstanceProvider = new LongLivingDbContextInstanceProvider(dbContext);
       _SchemaRoot = schemaRoot;
+      _AutoValueManager = new AutoValueManager(typeof(TEntity));
+      _KeyExtractor = ConversionHelper.GetKeyExtractor<TEntity, TKey>(_SchemaRoot);
     }
 
     private static List<List<PropertyInfo>> _UniqueKeySets;
     private static List<PropertyInfo> _PrimaryKeySet;
+    private static Dictionary<string, bool> _DbGeneratedIdentityByPropertyName;
+    private static readonly ConcurrentDictionary<string, CachedMaxQueryInfo> _CachedMaxQueriesByPropertyName = new ConcurrentDictionary<string, CachedMaxQueryInfo>(StringComparer.Ordinal);
 
     protected List<List<PropertyInfo>> Keysets {
       get {
@@ -95,6 +133,20 @@ namespace System.Data.Fuse.Ef {
       }
     }
 
+    protected Dictionary<string, bool> DbGeneratedIdentityByPropertyName {
+      get {
+        if (_DbGeneratedIdentityByPropertyName == null) {
+          EntitySchema schema = GetSchemaRoot().GetSchema(typeof(TEntity).Name);
+          _DbGeneratedIdentityByPropertyName = schema.Fields.ToDictionary(
+            f => f.Name,
+            f => f.DbGeneratedIdentity,
+            StringComparer.OrdinalIgnoreCase
+          );
+        }
+        return _DbGeneratedIdentityByPropertyName;
+      }
+    }
+
     protected List<List<PropertyInfo>> InitUniqueKeySets() {
       return GetSchemaRoot().GetUniqueKeysetsProperties(typeof(TEntity));
     }
@@ -105,36 +157,114 @@ namespace System.Data.Fuse.Ef {
 
     public TEntity AddOrUpdateEntity(TEntity entity) {
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
+        _CurrentDbContext = dbContext;
+        try {
 
-        object[] keySetValues = entity.GetValues(PrimaryKeySet);
-        TEntity existingEntity = dbContext.Set<TEntity>().Find(keySetValues.ToArray());
+          object[] keySetValues = entity.GetValues(PrimaryKeySet);
+          TEntity existingEntity = dbContext.Set<TEntity>().Find(keySetValues.ToArray());
+          bool foundByPrimaryKey = existingEntity != null;
 
-        //AI
-        // If no primary key is found, try to find the entity by unique key
-        if (existingEntity == null) {
-          foreach (var keyset in Keysets) {
-            object[] keysetValues = entity.GetValues(keyset);
-            existingEntity = dbContext.Set<TEntity>().Find(keysetValues);
-            if (existingEntity != null) {
-              break;
+          if (existingEntity == null) {
+            foreach (var keyset in Keysets) {
+              object[] keysetValues = entity.GetValues(keyset);
+              var parameter = Expression.Parameter(typeof(TEntity), "e");
+              Expression body = Expression.Constant(true);
+              for (int i = 0; i < keyset.Count; i++) {
+                var prop = Expression.Property(parameter, keyset[i]);
+                var val = Expression.Constant(keysetValues[i], keyset[i].PropertyType);
+                body = Expression.AndAlso(body, Expression.Equal(prop, val));
+              }
+              var predicate = Expression.Lambda<Func<TEntity, bool>>(body, parameter);
+              existingEntity = dbContext.Set<TEntity>().FirstOrDefault(predicate);
+              if (existingEntity != null) {
+                break;
+              }
             }
           }
+
+          if (existingEntity == null) {
+            _AutoValueManager.ApplyValuesOnAdd(
+              entity,
+              getHighestExistingValue,
+              dbContext.GetType(),
+              p => this.IsDatabaseIdentityProperty(p)
+            );
+            dbContext.Set<TEntity>().Add(entity);
+            this.UnsetIdentityFields(entity);
+            dbContext.SaveChanges();
+            return entity;
+          } else {
+            if (!foundByPrimaryKey && !keySetValues.All(v => v == null || v.Equals(Activator.CreateInstance(v.GetType())))) {
+              return null;
+            }
+            CopyFields(entity, existingEntity, false);
+            dbContext.SaveChanges();
+            return existingEntity;
+          }
+
+        } finally {
+          _CurrentDbContext = null;
         }
-
-        if (existingEntity == null) {
-          // when adding a new entity, we have to unset the key fields that are identity fields
-          this.UnsetIdentityFields(entity);
-
-          dbContext.Set<TEntity>().Add(entity);
-          dbContext.SaveChanges();
-          return entity;
-        } else {
-          CopyFields(entity, existingEntity);
-          dbContext.SaveChanges();
-          return existingEntity;
-        }
-
       });
+    }
+
+    private decimal? getHighestExistingValue(PropertyInfo info) {
+      if (info == null || _CurrentDbContext == null) {
+        return null;
+      }
+
+      CachedMaxQueryInfo cachedMaxQueryInfo = _CachedMaxQueriesByPropertyName.GetOrAdd(
+        info.Name,
+        _ => CreateCachedMaxQueryInfo(info)
+      );
+
+      object highestExistingValue = cachedMaxQueryInfo.MaxMethod.Invoke(
+        null,
+        new object[] { _CurrentDbContext.Set<TEntity>().AsNoTracking(), cachedMaxQueryInfo.Selector }
+      );
+
+      if (highestExistingValue == null) {
+        return null;
+      }
+
+      return Convert.ToDecimal(highestExistingValue);
+    }
+
+    private static CachedMaxQueryInfo CreateCachedMaxQueryInfo(PropertyInfo info) {
+      Type propertyType = info.PropertyType;
+      Type nullablePropertyType = Nullable.GetUnderlyingType(propertyType) == null
+        ? typeof(Nullable<>).MakeGenericType(propertyType)
+        : propertyType;
+
+      ParameterExpression entityParameter = Expression.Parameter(typeof(TEntity), "entity");
+      Expression propertyExpression = Expression.Property(entityParameter, info);
+      if (nullablePropertyType != propertyType) {
+        propertyExpression = Expression.Convert(propertyExpression, nullablePropertyType);
+      }
+
+      Type selectorType = typeof(Func<,>).MakeGenericType(typeof(TEntity), nullablePropertyType);
+      LambdaExpression selector = Expression.Lambda(selectorType, propertyExpression, entityParameter);
+
+      MethodInfo maxMethod = typeof(Queryable).GetMethods()
+        .Where(m => m.Name == nameof(Queryable.Max) && m.IsGenericMethodDefinition)
+        .Single(m => {
+          ParameterInfo[] parameters = m.GetParameters();
+          return parameters.Length == 2 && parameters[1].ParameterType.GetGenericTypeDefinition() == typeof(Expression<>);
+        })
+        .MakeGenericMethod(typeof(TEntity), nullablePropertyType);
+
+      return new CachedMaxQueryInfo(selector, maxMethod);
+    }
+
+    private sealed class CachedMaxQueryInfo {
+      public CachedMaxQueryInfo(LambdaExpression selector, MethodInfo maxMethod) {
+        Selector = selector;
+        MaxMethod = maxMethod;
+      }
+
+      public LambdaExpression Selector { get; }
+
+      public MethodInfo MaxMethod { get; }
     }
 
     private void UnsetIdentityFields(TEntity entity) {
@@ -167,8 +297,16 @@ namespace System.Data.Fuse.Ef {
         if (existingEntity == null) {
           foreach (var keyset in Keysets) {
             object[] keysetValues = fields.GetValuesFromDictionary(keyset);
-            existingEntity = (keysetValues == null)
-              ? null : dbContext.Set<TEntity>().Find(keysetValues);
+            if (keysetValues == null) continue;
+            var parameter = Expression.Parameter(typeof(TEntity), "e");
+            Expression body = Expression.Constant(true);
+            for (int i = 0; i < keyset.Count; i++) {
+              var prop = Expression.Property(parameter, keyset[i]);
+              var val = Expression.Constant(keysetValues[i], keyset[i].PropertyType);
+              body = Expression.AndAlso(body, Expression.Equal(prop, val));
+            }
+            var predicate = Expression.Lambda<Func<TEntity, bool>>(body, parameter);
+            existingEntity = dbContext.Set<TEntity>().FirstOrDefault(predicate);
             if (existingEntity != null) {
               break;
             }
@@ -177,15 +315,17 @@ namespace System.Data.Fuse.Ef {
 
         if (existingEntity != null) {
           // If existing entity found, update it
-          CopyFields2(fields, existingEntity);
+          CopyFields2PreservingAutoValues(fields, existingEntity);
         } else {
           // Create a new instance of TEntity
           TEntity entity = Activator.CreateInstance<TEntity>();
           CopyFields2(fields, entity);
+          _AutoValueManager.ApplyValuesOnAdd(
+            entity, getHighestExistingValue, dbContext.GetType(), p => this.IsDatabaseIdentityProperty(p));
           existingEntity = entity;
           // If no existing entity found, add new entity
-          this.UnsetIdentityFields(entity);
           dbContext.Set<TEntity>().Add(entity);
+          this.UnsetIdentityFields(entity);
         }
 
         dbContext.SaveChanges();
@@ -205,13 +345,21 @@ namespace System.Data.Fuse.Ef {
         return conflictingFields;
       });
     }
-    private void CopyFields(TEntity from, TEntity to) {
+    private void CopyFields(TEntity from, TEntity to, bool copyPrimaryKey = true) {
       EntitySchema schema = GetSchemaRoot().GetSchema(typeof(TEntity).Name);
       //HACK: viel zu teuer, immerwieder die properties zu laden
       foreach (PropertyInfo propertyInfo in typeof(TEntity).GetProperties()) {
         if (!schema.Fields.Any((f) => f.Name == propertyInfo.Name)) continue;
+        if (!copyPrimaryKey && PrimaryKeySet.Any(pk => pk.Name == propertyInfo.Name)) continue;
+        if (_AutoValueManager.ShouldPreserveValueOnUpdate(propertyInfo, propertyInfo.GetValue(from, null), p => this.IsDatabaseIdentityProperty(p))) continue;
         propertyInfo.SetValue(to, propertyInfo.GetValue(from, null), null);
       }
+    }
+
+    private bool IsDatabaseIdentityProperty(PropertyInfo propertyInfo) {
+      return propertyInfo != null &&
+        DbGeneratedIdentityByPropertyName.TryGetValue(propertyInfo.Name, out bool isDbGeneratedIdentity) &&
+        isDbGeneratedIdentity;
     }
     private static void CopyFields2(Dictionary<string, object> fields, TEntity entity) {
       foreach (var field in fields) {
@@ -265,8 +413,8 @@ namespace System.Data.Fuse.Ef {
 
     public int Count(ExpressionTree filter) {
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
-        //TODO: Verwender bitte umbauen auf 'System.Data.Fuse.LinqSupport.ExpressionTreeMapper.BuildLinqExpressionFromTree'
-        return dbContext.Set<TEntity>().Count(filter.CompileToDynamicLinq(GetSchemaRoot().GetSchema(typeof(TEntity).Name)));
+        var filterExpression = ExpressionTreeMapper.BuildLinqExpressionFromTree<TEntity>(filter, false);
+        return dbContext.Set<TEntity>().Count(filterExpression);
       });
     }
 
@@ -278,7 +426,7 @@ namespace System.Data.Fuse.Ef {
 
     public int CountBySearchExpression(string searchExpression) {
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
-        return dbContext.Set<TEntity>().Count(searchExpression);
+        return dbContext.Set<TEntity>().WhereContentContains(searchExpression).Count();
       });
     }
 
@@ -287,41 +435,69 @@ namespace System.Data.Fuse.Ef {
     }
 
     public TEntity[] GetEntities(
-      ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0
+      ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0
     ) {
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
 
         IQueryable<TEntity> entities;
         if (filter == null) {
-          entities = dbContext.Set<TEntity>();
+          entities = dbContext.Set<TEntity>().AsNoTracking();
         } else {
-          //TODO: Verwender bitte umbauen auf 'System.Data.Fuse.LinqSupport.ExpressionTreeMapper.BuildLinqExpressionFromTree'
-          entities = dbContext.Set<TEntity>().Where(filter.CompileToDynamicLinq(GetSchemaRoot().GetSchema(typeof(TEntity).Name)));
+          var filterExpression = ExpressionTreeMapper.BuildLinqExpressionFromTree<TEntity>(filter, false);
+          entities = dbContext.Set<TEntity>().AsNoTracking().Where(filterExpression);
         }
 
-        entities = ApplySorting(sortedBy, entities);
-        entities = ApplyPaging(limit, skip, entities);
+        entities = entities.ApplySorting(sortedBy);
+        entities = entities.ApplyPaging(limit, skip);
 
         return entities.ToArray();
       });
     }
 
+    /// <summary>
+    /// Loads entities by their keys.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     public TEntity[] GetEntitiesByKey(TKey[] keysToLoad) {
+
+      if (keysToLoad.Length == 0) {
+        return new TEntity[0];
+      }
+
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
-        var lambda = keysToLoad.BuildFilterForKeyValuesExpression<TEntity, TKey>(PrimaryKeySet.ToArray());
-        return dbContext.Set<TEntity>().Where(lambda).ToArray();
+
+        Expression<Func<TEntity, bool>> queryByKeys = keysToLoad.BuildInArrayPredicate<TEntity, TKey>(PrimaryKeySet.ToArray());
+
+        //TEntity[] result = dbContext.Set<TEntity>().AsNoTracking().Where(queryByKeys).ToArray();
+        //TODO: BUG!! aktuell werden nur die entities zurückgegeben, die existieren,
+        //            -> keine NULL-felder im array, pot. verdrehte Sortierung!  
+        // Lösung ist schon hier vvvvvvv - muss aber erst noch getestet werden...
+
+        TEntity[] result = new TEntity[keysToLoad.Length];
+        //materialization-loop
+        foreach (TEntity loadedEntity in dbContext.Set<TEntity>().AsNoTracking().AsNoTracking().Where(queryByKeys)) {
+          TKey key = _KeyExtractor(loadedEntity);
+          ConversionHelper.SortIntoResultArray(result, loadedEntity, key, keysToLoad);
+        }
+
+        return result;
       });
     }
 
-
     public TEntity[] GetEntitiesBySearchExpression(
-      string searchExpression, string[] sortedBy, int limit = 100, int skip = 0
+      string searchExpression, string[] sortedBy, int limit = 500, int skip = 0
     ) {
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
-        var entities = dbContext.Set<TEntity>().Where(searchExpression);
 
-        entities = ApplySorting(sortedBy, entities);
-        entities = ApplyPaging(limit, skip, entities);
+        IQueryable<TEntity> entities = dbContext.Set<TEntity>().AsNoTracking().WhereContentContains(searchExpression);
+
+        entities = entities.ApplySorting(sortedBy);
+        entities = entities.ApplyPaging(limit, skip);
 
         return entities.ToArray();
       });
@@ -330,89 +506,111 @@ namespace System.Data.Fuse.Ef {
     //AI
     public Dictionary<string, object>[] GetEntityFields(
       ExpressionTree filter,
-      string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0
+      string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0
     ) {
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
-        //TODO: Verwender bitte umbauen auf 'System.Data.Fuse.LinqSupport.ExpressionTreeMapper.BuildLinqExpressionFromTree'
-        IQueryable<TEntity> entities = dbContext.Set<TEntity>().Where(filter.CompileToDynamicLinq(GetSchemaRoot().GetSchema(typeof(TEntity).Name)));
 
-        entities = ApplySorting(sortedBy, entities);
-        entities = ApplyPaging(limit, skip, entities);
+        Expression<Func<TEntity, bool>> predicateExpression = ExpressionTreeMapper.BuildLinqExpressionFromTree<TEntity>(
+          filter, _MatchStringsCaseInsensitive
+        );
 
-        // Build the select expression
-        string selectExpression = "new(" + string.Join(", ", includedFieldNames) + ")";
+        IQueryable<TEntity> entities = dbContext.Set<TEntity>().AsNoTracking().Where(predicateExpression);
 
-        // Use the select expression to select the fields
-        dynamic[] selectedFields = entities.Select(selectExpression).ToDynamicArray();
+        entities = entities.ApplySorting(sortedBy);
+        entities = entities.ApplyPaging(limit, skip);
 
-        // Convert the selected fields to dictionaries
-        Dictionary<string, object>[] result = selectedFields.Select(sf => {
-          var dict = new Dictionary<string, object>();
-          foreach (var fieldName in includedFieldNames) {
-            dict[fieldName] = sf.GetType().GetProperty(fieldName).GetValue(sf);
+        Expression<Func<TEntity, TEntity>> selector = SelectorMapper.CreateDynamicSelectorExpression<TEntity>(includedFieldNames);
+
+        TEntity[] materialized = entities.Select(selector).ToArray();
+
+        Dictionary<string, object>[] result = materialized.Select(
+          (sf) => {
+            Dictionary<string, object> dict = new Dictionary<string, object>();
+            foreach (string fieldName in includedFieldNames) {
+              //TODO: performance optimieren via cached propertyinfo -> extra helper bauen!!!
+              dict[fieldName] = sf.GetType().GetProperty(fieldName).GetValue(sf);
+            }
+            return dict;
           }
-          return dict;
-        }).ToArray();
+        ).ToArray();
 
         return result;
       });
     }
 
-    private static IQueryable<TEntity> ApplySorting(string[] sortedBy, IQueryable<TEntity> entities) {
-      if (sortedBy == null) {
-        return entities;
-      }
-      foreach (var sortField in sortedBy) {
-        if (sortField.StartsWith("^")) {
-          string descSortField = sortField.Substring(1); // remove the "^" prefix
-          entities = entities.OrderBy(descSortField + " descending");
-        } else {
-          entities = entities.OrderBy(sortField);
-        }
-      }
-
-      return entities;
-    }
-
-    private static IQueryable<TEntity> ApplyPaging(int limit, int skip, IQueryable<TEntity> entities) {
-      if (skip == 0 && limit == 0) {
-        return entities;
-      } else if (limit == 0) {
-        return entities.Skip(skip);
-      } else if (skip == 0) {
-        return entities.Take(limit);
-      } else {
-        return entities.Skip(skip).Take(limit);
-      }
-    }
-
+    /// <summary>
+    /// Loads entity fields by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <param name="includedFieldNames"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     public Dictionary<string, object>[] GetEntityFieldsByKey(
       TKey[] keysToLoad, string[] includedFieldNames
     ) {
+
+      if (keysToLoad.Length == 0) {
+        return new Dictionary<string, object>[0];
+      }
+
       return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
-        return dbContext.Set<TEntity>().Where(
-        keysToLoad.BuildFilterForKeyValuesExpression<TEntity, TKey>(PrimaryKeySet.ToArray())
-      )
-        .Select(
-          e => new {
-            e, //TODO is e correct? remove e?
-            includedFieldNames
-          }
-        ).ToDynamicArray().Select(
-          e => {
-            var dict = new Dictionary<string, object>();
-            foreach (var fieldName in includedFieldNames) {
-              dict[fieldName] = e.e.GetType().GetProperty(fieldName).GetValue(e.e);
-            }
-            return dict;
-          }
-        ).ToArray();
+
+        //TODO: BUG!! aktuell werden nur die entities zurückgegeben, die existieren,
+        //            -> keine NULL-felder im array, pot. verdrehte Sortierung! 
+
+        //return dbContext.Set<TEntity>().AsNoTracking().Where(
+        //  keysToLoad.BuildFilterForKeyValuesExpression<TEntity, TKey>(PrimaryKeySet.ToArray())
+        //).Select(
+        //  e => new {
+        //    e, //TODO is e correct? remove e?
+        //    includedFieldNames
+        //  }
+        //).ToDynamicArray().Select(
+        //  e => {
+        //    var dict = new Dictionary<string, object>();
+        //    foreach (var fieldName in includedFieldNames) {
+        //      //HACK: EXTREM TEUER!!
+        //      dict[fieldName] = e.e.GetType().GetProperty(fieldName).GetValue(e.e);
+        //    }
+        //    return dict;
+        //  }
+        //).ToArray();
+
+        var orderedResult = new ArrayOrderedResult<TKey, Dictionary<string, object>>(keysToLoad);
+
+        Expression<Func<TEntity, bool>> queryByKeys = keysToLoad.BuildInArrayPredicate<TEntity, TKey>(PrimaryKeySet.ToArray());
+
+        string[] keyPropertyNames = PrimaryKeySet.Select(p => p.Name).ToArray();
+        string[] fieldNamesToLoad = includedFieldNames.Union(keyPropertyNames).Distinct().ToArray();
+
+        Expression<Func<TEntity, TEntity>> selector = SelectorMapper.CreateDynamicSelectorExpression<TEntity>(includedFieldNames);
+
+        //full entity-class, but only with selected fields loaded
+        TEntity[] partiallyLoadedEntitiesInUnknownOrder = dbContext.Set<TEntity>().AsNoTracking()
+          .Where(queryByKeys)
+          .Select(selector)
+          .ToArray();//MATERIALIZE!
+
+        EntityToDictionaryMapper<TEntity> mapper = new EntityToDictionaryMapper<TEntity>();
+
+        foreach (TEntity partiallyLoadedEntity in partiallyLoadedEntitiesInUnknownOrder) {
+          TKey key = _KeyExtractor(partiallyLoadedEntity);
+          Dictionary<string, object> resultDict = mapper.MapEntityToDictionary(partiallyLoadedEntity, includedFieldNames);
+          orderedResult.SetResultItem(key, resultDict);
+        }
+
+        Dictionary<string, object>[] result = orderedResult.GetResultItems(keepEmptyEntriesForMissingResults: true).ToArray();
+        return result;
+
       });
     }
 
     public Dictionary<string, object>[] GetEntityFieldsBySearchExpression(
       string searchExpression,
-      string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0
+      string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0
     ) {
       return GetEntitiesBySearchExpression(searchExpression, sortedBy, limit, skip).Select(
         e => {
@@ -426,7 +624,7 @@ namespace System.Data.Fuse.Ef {
     }
 
     public EntityRef<TKey>[] GetEntityRefs(
-      ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0
+      ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0
     ) {
       return GetEntities(filter, sortedBy, limit, skip).Select(
         e => new EntityRef<TKey>(
@@ -436,16 +634,33 @@ namespace System.Data.Fuse.Ef {
       ).ToArray();
     }
 
+    /// <summary>
+    /// Loads entity references by their keys, in exact order as the given key-array.
+    /// WARNING: the returned array will contain NULL entries for non-existing entities!
+    /// </summary>
+    /// <param name="keysToLoad"></param>
+    /// <returns>
+    /// Returns an array with exact the same size as the given 'keysToLoad' array.
+    /// Non existing keys will be represented by a NULL entry at the corresponding position.
+    /// </returns>
     public EntityRef<TKey>[] GetEntityRefsByKey(TKey[] keysToLoad) {
-      return GetEntitiesByKey(keysToLoad).Select(
-        e => new EntityRef<TKey>(e.GetValues(PrimaryKeySet).ToKey<TKey>(),
-        ConversionHelper.GetLabel(e, this.GetSchemaRoot())
-      )
+
+      //HACK: Materialisiert KOMPLETTE Entität und führt diese Methode ad-absodum!
+      //      Beim Umbau dran denken: NULL-Einträge für nicht-existierende Keys im Ergebnis-Array!!!
+      //      + _ContextInstanceProvider.VisitCurrentDbContext nutzen!!
+
+      return this.GetEntitiesByKey(keysToLoad).Select(
+        (e) => (
+          e == null ? null : new EntityRef<TKey>(
+            e.GetValues(PrimaryKeySet).ToKey<TKey>(),
+            ConversionHelper.GetLabel(e, this.GetSchemaRoot())
+          )
+        )
       ).ToArray();
     }
 
     public EntityRef<TKey>[] GetEntityRefsBySearchExpression(
-      string searchExpression, string[] sortedBy, int limit = 100, int skip = 0
+      string searchExpression, string[] sortedBy, int limit = 500, int skip = 0
     ) {
       return GetEntitiesBySearchExpression(searchExpression, sortedBy, limit, skip).Select(
         e => new EntityRef<TKey>(e.GetValues(PrimaryKeySet).ToKey<TKey>(),
@@ -469,8 +684,8 @@ namespace System.Data.Fuse.Ef {
     /// </param>
     /// <returns></returns>
     public TKey[] Massupdate(ExpressionTree filter, Dictionary<string, object> fields) {
-      //TODO: Verwender bitte umbauen auf 'System.Data.Fuse.LinqSupport.ExpressionTreeMapper.BuildLinqExpressionFromTree'
-      return MassupdateBySearchExpression(filter.CompileToDynamicLinq(GetSchemaRoot().GetSchema(typeof(TEntity).Name)), fields);
+      var filterExpression = ExpressionTreeMapper.BuildLinqExpressionFromTree<TEntity>(filter, false);
+      return MassupdateByLinqFilter(filterExpression, fields);
     }
 
     public TKey[] MassupdateByKeys(TKey[] keysToUpdate, Dictionary<string, object> fields) {
@@ -484,7 +699,7 @@ namespace System.Data.Fuse.Ef {
 
         // Get the entities that match the provided keys
         var entitiesToUpdate = dbContext.Set<TEntity>().Where(
-          keysToUpdate.BuildFilterForKeyValuesExpression<TEntity, TKey>(PrimaryKeySet.ToArray())
+          keysToUpdate.BuildInArrayPredicate<TEntity, TKey>(PrimaryKeySet.ToArray())
         );
 
         // Update the fields of the entities
@@ -514,8 +729,36 @@ namespace System.Data.Fuse.Ef {
           throw new ArgumentException("Update fields must not contain key fields.");
         }
 
-        // Get the entities that match the search expression
-        var entitiesToUpdate = dbContext.Set<TEntity>().Where(searchExpression);
+        IQueryable<TEntity> entitiesToUpdate = dbContext.Set<TEntity>().WhereContentContains(searchExpression);
+
+        //HACK: DAS DARF BEI IQUERYABLE NICHT ITERATIV SEIN -> muss mit EF boardmitteln an den server weitergeleitet werden
+        foreach (var entity in entitiesToUpdate) {
+          foreach (var field in fields) {
+            var propertyInfo = typeof(TEntity).GetProperty(field.Key);
+            if (propertyInfo != null) {
+              propertyInfo.SetValue(entity, field.Value);
+            }
+          }
+        }
+
+        // Save the changes to the database
+        dbContext.SaveChanges();
+
+        // Return the keys of the updated entities
+        return entitiesToUpdate.Select(e => e.GetValues(PrimaryKeySet).ToKey<TKey>()).ToArray();
+      });
+    }
+
+    public TKey[] MassupdateByLinqFilter(Expression<Func<TEntity, bool>> filterExpression, Dictionary<string, object> fields) {
+      return _ContextInstanceProvider.VisitCurrentDbContext((dbContext) => {
+
+        // Ensure that the fields to be updated do not include any key fields
+        var keyFieldNames = PrimaryKeySet.Select(p => p.Name);
+        if (fields.Keys.Intersect(keyFieldNames).Any()) {
+          throw new ArgumentException("Update fields must not contain key fields.");
+        }
+
+        var entitiesToUpdate = dbContext.Set<TEntity>().Where(filterExpression);
 
         // Update the fields of the entities
         foreach (var entity in entitiesToUpdate) {
@@ -552,8 +795,9 @@ namespace System.Data.Fuse.Ef {
 
           // If the entity does not exist, add it
           if (existingEntity == null) {
-            this.UnsetIdentityFields(entity);
+            _AutoValueManager.ApplyValuesOnAdd(entity, getHighestExistingValue, dbContext.GetType(), p => this.IsDatabaseIdentityProperty(p));
             dbContext.Set<TEntity>().Add(entity);
+            this.UnsetIdentityFields(entity);
             dbContext.SaveChanges();
             return entity.GetValues(PrimaryKeySet).ToKey<TKey>();
           }
@@ -624,7 +868,7 @@ namespace System.Data.Fuse.Ef {
 
           // If the entity exists, update it
           if (existingEntity != null) {
-            CopyFields(entity, existingEntity);
+            CopyFields(entity, existingEntity, false);
             dbContext.SaveChanges();
             return existingEntity;
           }
@@ -663,8 +907,16 @@ namespace System.Data.Fuse.Ef {
         if (existingEntity == null) {
           foreach (var keyset in Keysets) {
             object[] keysetValues = fields.GetValuesFromDictionary(keyset);
-            existingEntity = (keysetValues == null)
-              ? null : dbContext.Set<TEntity>().Find(keysetValues);
+            if (keysetValues == null) continue;
+            var parameter = Expression.Parameter(typeof(TEntity), "e");
+            Expression body = Expression.Constant(true);
+            for (int i = 0; i < keyset.Count; i++) {
+              var prop = Expression.Property(parameter, keyset[i]);
+              var val = Expression.Constant(keysetValues[i], keyset[i].PropertyType);
+              body = Expression.AndAlso(body, Expression.Equal(prop, val));
+            }
+            var predicate = Expression.Lambda<Func<TEntity, bool>>(body, parameter);
+            existingEntity = dbContext.Set<TEntity>().FirstOrDefault(predicate);
             if (existingEntity != null) {
               break;
             }
@@ -673,7 +925,7 @@ namespace System.Data.Fuse.Ef {
 
         if (existingEntity != null) {
           // If existing entity found, update it
-          CopyFields2(fields, existingEntity);
+          CopyFields2PreservingAutoValues(fields, existingEntity);
         } else {
           return null;
         }
@@ -729,8 +981,8 @@ namespace System.Data.Fuse.Ef {
               // Remove the old entity
               dbContext.Set<TEntity>().Remove(existingEntity);
               // Add the new entity
-              this.UnsetIdentityFields(updatedEntity);
               dbContext.Set<TEntity>().Add(updatedEntity);
+              this.UnsetIdentityFields(updatedEntity);
 
               dbContext.SaveChanges();
               return true;

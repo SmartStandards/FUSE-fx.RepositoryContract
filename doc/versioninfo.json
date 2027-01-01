@@ -1,13 +1,13 @@
 {
-  "currentVersion": "0.7.1",
-  "currentVersionWithSuffix": "0.7.1",
+  "currentVersionWithSuffix": "3.1.6",
   "releaseType": "",
-  "previousVersion": "0.7.0",
-  "changeGrade": "fix",
-  "currentMajor": 0,
-  "currentMinor": 7,
-  "currentPatch": 1,
-  "versionDateInfo": "2025-12-09",
-  "versionTimeInfo": "12:52:16",
-  "versionNotes": "- Fixed some query-issues for StartsWith and swapped operators\n"
+  "currentVersion": "3.1.6",
+  "currentMajor": 3,
+  "currentMinor": 1,
+  "currentFix": 6,
+  "previousVersion": "0.0.0",
+  "changeGrade": "initial",
+  "versionTimeInfo": "00:00:00",
+  "versionDateInfo": "1900-01-01",
+  "versionNotes": ""
 }

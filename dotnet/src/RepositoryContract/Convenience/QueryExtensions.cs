@@ -19,17 +19,14 @@ namespace System.Data.Fuse.Convenience {
   /// </summary>
   public static class QueryExtensions {
 
-    [Obsolete("Verwender bitte umbauen auf 'System.Data.Fuse.LinqSupport.ExpressionTreeMapper.BuildLinqExpressionFromTree'")]     
-    public static string CompileToDynamicLinq(this ExpressionTree tree, EntitySchema entitySchema) {
-      if (tree == null) return null;
-      return tree.CompileToWhereStatement(entitySchema, "dynamic linq", "");
-    }
-
+    //TODO_Krn ??? => hier kommt sql raus
+    [Obsolete("Verwender bitte umbauen auf 'System.Data.Fuse.LinqSupport.ExpressionTreeMapper.BuildLinqExpressionFromTree'")]
     public static string CompileToSqlWhere(this ExpressionTree tree, EntitySchema entitySchema, string prefix = "") {
       if (tree == null) return null;
       return tree.CompileToWhereStatement(entitySchema, "sql", prefix);
     }
 
+    [Obsolete("Verwender bitte umbauen auf 'System.Data.Fuse.LinqSupport.ExpressionTreeMapper.BuildLinqExpressionFromTree'")]
     internal static string CompileToWhereStatement(
       this ExpressionTree expression,
       EntitySchema entitySchema,
@@ -88,26 +85,19 @@ namespace System.Data.Fuse.Convenience {
         StringBuilder result1 = new StringBuilder();
         result1.Append("(");
 
-#if NETCOREAPP
-        IEnumerable? values = relationElement.TryGetValue<IEnumerable>();
-        if (values == null) {
-          throw new ArgumentException("The value of the 'in' operator must be an Array.");
+        List<string> elementJsons = FieldPredicate.GetJsonArrayElementJsons(relationElement.ValueSerialized);
+        if (elementJsons.Count == 0) {
+          // represent an always-false condition
+          return "false";
         }
-#else
-        object rawValues = relationElement.Value;
-        IEnumerable values = (IEnumerable)rawValues;
-#endif
 
         int count = 0;
-        foreach (object value in values) {
+        foreach (string elementJson in elementJsons) {
           count++;
           FieldPredicate innerRelationElement = new FieldPredicate() {
             FieldName = relationElement.FieldName,
             Operator = "=",
-#if NETCOREAPP
-            ValueSerialized = System.Text.Json.JsonSerializer.Serialize(value),
-#endif
-            Value = value
+            ValueSerialized = elementJson.Trim()
           };
           result1.Append(
             CompileFieldPredicateToWhereStatement(entitySchema, innerRelationElement, mode, prefix)
@@ -170,11 +160,7 @@ namespace System.Data.Fuse.Convenience {
         serializedValue = "";
       } else {
 
-#if NETCOREAPP
-        string relationElementValue = relationElement.GetValueAsString();
-#else
-        string relationElementValue = relationElement.Value.ToString();
-#endif
+        string relationElementValue = relationElement.GetValueAsRawString();
 
         if (
           (fieldType == "DateTime" || fieldType == "Date")
@@ -209,8 +195,7 @@ namespace System.Data.Fuse.Convenience {
             relationElementValue, relationElement.FieldName, mode, prefix,
             ref fieldName, ref @operator
           );
-        }
-        else if (fieldType == "Guid") {
+        } else if (fieldType == "Guid") {
 #if NETCOREAPP
           if (relationElementValue.Contains("\"")) {
             relationElementValue = JsonSerializer.Deserialize<Guid>(relationElementValue).ToString();
@@ -306,8 +291,7 @@ namespace System.Data.Fuse.Convenience {
         if (mode == "sql") {
           @operator = " like ";
           serializedValue = $"'%{valueSerialized}'";
-        }
-        else {
+        } else {
           @operator = ".EndsWith";
           serializedValue = $"(\"{valueSerialized}\")";
         }
@@ -342,8 +326,11 @@ namespace System.Data.Fuse.Convenience {
       }
     }
 
-    public static object[] GetValues(this object entity, List<PropertyInfo> properties) {
+    public static object[] GetValues(this object entity, IEnumerable<PropertyInfo> properties) {
       List<object> values = new List<object>();
+      if (entity == null) {
+        return null;
+      }
       foreach (PropertyInfo propertyInfo in properties) {
         values.Add(propertyInfo.GetValue(entity, null));
       }
@@ -356,7 +343,17 @@ namespace System.Data.Fuse.Convenience {
     ) {
       List<object> values = new List<object>();
       foreach (PropertyInfo propertyInfo in properties) {
-        values.Add(entity[propertyInfo.Name]);
+        if (!entity.ContainsKey(propertyInfo.Name)) {
+          object defaultPropertyValue;
+          if (propertyInfo.PropertyType == typeof(DateTime)) {
+            defaultPropertyValue = new DateTime(1900, 1, 1);
+          } else {
+            defaultPropertyValue = Activator.CreateInstance(propertyInfo.PropertyType);
+          }
+          values.Add(defaultPropertyValue);
+        } else {
+          values.Add(entity[propertyInfo.Name]);
+        }
       }
       return values.ToArray();
     }
@@ -441,8 +438,9 @@ namespace System.Data.Fuse.Convenience {
           Operator = FieldOperators.Equal,
 #if NETCOREAPP
           ValueSerialized = System.Text.Json.JsonSerializer.Serialize(value),
+#else
+          ValueSerialized = FieldPredicate.SerializeValueForNetFramework(value),
 #endif
-          Value = value
         };
 
         expressionTree.Predicates.Add(fieldPredicate);
@@ -481,14 +479,17 @@ namespace System.Data.Fuse.Convenience {
     }
 
     public static TKey ToKey<TKey>(this object[] fieldValues) {
+      if (fieldValues == null) {
+        return default(TKey);
+      }
       if (typeof(ICompositeKey).IsAssignableFrom(typeof(TKey))) {
-        return (TKey)Activator.CreateInstance(typeof(TKey),  fieldValues );
+        return (TKey)Activator.CreateInstance(typeof(TKey), fieldValues);
       } else {
         return (TKey)fieldValues[0];
       }
     }
 
-    public static Expression<Func<TEntity, bool>> BuildFilterForKeyValuesExpression<TEntity, TKey>(
+    public static Expression<Func<TEntity, bool>> BuildInArrayPredicate<TEntity, TKey>(
       this TKey[] valuesToLoad, PropertyInfo[] propertyInfos
     ) {
       var parameter = Expression.Parameter(typeof(TEntity), "entity");
@@ -521,6 +522,37 @@ namespace System.Data.Fuse.Convenience {
 
       var lambda = Expression.Lambda<Func<TEntity, bool>>(body, parameter);
       return lambda;
+    }
+
+    //by TK
+    public static Expression<Func<TEntity, bool>> BuildInArrayPredicate<TEntity, TPropertyType>(
+      Expression<Func<TEntity, TPropertyType>> propertySelector,
+      IEnumerable<TPropertyType> allowedValuesArray
+    ) {
+
+      // Create parameter "e" for the resulting lambda.
+      ParameterExpression entityParameterExpression = Expression.Parameter(typeof(TEntity), "e");
+
+      // Rebind the selector to the new parameter by invoking it with the new parameter.
+      // This avoids a custom ExpressionVisitor.
+      InvocationExpression keyInvocationExpression = Expression.Invoke(propertySelector, entityParameterExpression);
+
+      // Build: Enumerable.Contains<TForeignKey>(foreignKeysToLoad, keyInvocationExpression)
+      MethodInfo containsMethodInfo = typeof(Enumerable)
+        .GetMethods()
+        .Single((MethodInfo methodInfo) => methodInfo.Name == nameof(Enumerable.Contains)
+          && methodInfo.GetParameters().Length == 2)
+        .MakeGenericMethod(typeof(TPropertyType));
+
+      Expression keysConstantExpression = Expression.Constant(allowedValuesArray, typeof(IEnumerable<TPropertyType>));
+
+      MethodCallExpression containsCallExpression = Expression.Call(
+          containsMethodInfo,
+          keysConstantExpression,
+          keyInvocationExpression
+      );
+
+      return Expression.Lambda<Func<TEntity, bool>>(containsCallExpression, entityParameterExpression);
     }
 
   }

@@ -5,10 +5,194 @@ This files contains a version history including all changes relevant for semanti
 
 
 
-
 ## Upcoming Changes
 
 * First Ideas for a Caching-Repo
+
+
+
+## v 3.1.6
+released **2027-01-01**, including:
+ - feat: add native synchronous typed and universal repository replication
+
+
+
+## v 3.1.5
+released **2026-12-31**, including:
+ - feat: share FUSE sorting and textual search with schema-driven records
+
+
+
+## v 3.1.4
+released **2026-12-31**, including:
+ - feat: share canonical predicate builder with schema-driven record access
+
+
+
+## v 3.1.3
+released **2026-12-31**, including:
+ - feat: expose canonical query and projection helpers for external repositories
+
+
+
+## v 3.1.2
+released **2026-12-31**, including:
+ - docs: define synchronous repository replication epic
+
+
+
+## v 3.1.1
+released **2026-12-18**, including:
+ - **new Feature**: Byte Array Comparison + more FieldPredicate Factories.
+ - **new Feature**: Extension field (custom field) support for queries: `GetField<TValue>(name[, default])`, string indexers and trivial convenience extension methods (like `GetFoo(this T)`) can now be used in LINQ predicates, dotted backend field names are escaped as `[Custom.Foo]`, collection-typed fields support element membership (`x.Tags.Contains("a")`; not applied to `byte[]`, which keeps its value-based comparison) and the in-memory evaluation (`ExpressionTreeMapper.BuildLinqExpressionFromTree`) resolves extension fields (missing field = `null`). Purely additive - all previously supported expressions produce identical trees, results and exceptions (pinned by `BackwardCompatibilityTests`); see [extension-fields.md](./extension-fields.md)
+ - Fix: `ExpressionTree.ToString()` no longer throws a `NullReferenceException` when `SubTree` is null
+
+
+
+## v 3.0.2
+released **2026-08-31**, including:
+ - Fix missing null-check in ExpressionTreeMapper
+
+
+
+## v 3.0.1
+released **2026-08-04**, including:
+ - Fix nullable fields
+
+
+
+## v 3.0.0
+released **2026-07-14**, including:
+ - Fix nach Breaking Change
+
+
+
+## v 2.0.2
+released **2026-07-02**, including:
+ - Fix ApplyValuesOnAdd
+
+
+
+## v 2.0.1
+released **2026-06-18**, including:
+ - fixed fieldpredicate serialize
+
+
+
+## v 2.0.0
+released **2026-05-29**, including:
+ - **breaking Change**: removed "Value" property from FieldPredicate
+
+
+
+## v 1.1.0
+released **2026-05-29**, including:
+ - **new Feature**: added AutoValue Feature to repository implementations
+ - Fixed Bug in linq ExpressionTreeBuilder (constantValue)
+
+
+
+## v 1.0.2
+released **2026-05-21**, including:
+ - Rebuild
+
+
+
+## v 1.0.1
+
+released **2026-05-21**, including:
+
+- **breaking Change**: Removed reference to 'Linq.Dynamic'-Library and changed Behavior of all searchExpression-based methods away from logical expression-parsing to a generic OR-related filtering over all Entity-Field having a 'Content' semantic.
+- Removed CSV-Helper and fixed peer-dependency info
+- added .net10-Target
+- (**MVP**-state is now reached)
+
+
+
+## v 0.10.2
+released **2026-05-13**, including:
+ - new revision without significant changes
+
+
+
+## v 0.10.1
+released **2026-04-21**, including:
+ - new revision without significant changes
+
+
+
+## v 0.10.0
+released **2026-03-03**, including:
+ - Breaking Change: R�ckbau DynamicLinq Schritt1: Entfernung von CompileToDynamicLinq (Filtern)
+
+
+
+## v 0.9.5
+released **2026-03-03**, including:
+ - new revision without significant changes
+
+
+
+## v 0.9.4
+released **2026-02-10**, including:
+ - new revision without significant changes
+
+
+
+## v 0.9.3
+released **2026-02-09**, including:
+ - Fix: UnsetIdentityFields entfernt
+
+
+
+## v 0.9.2
+released **2026-01-29**, including:
+ - Fix: SelectorMapper (special case) and added more UnitTests
+
+
+
+## v 0.9.1
+released **2026-01-29**, including:
+ - Fix: Selector-Predicate was not working for single property
+
+
+
+## v 0.9.0
+released **2026-01-29**, including:
+ - Fix: **new Feature** 'matchStringsCaseInsensitive' had bug when resolving ToLower-MethodInfo
+
+
+
+## v 0.8.2
+released **2026-01-28**, including:
+ - Concretized error-behaviour for 'Get...ByKeys'-Methods: here we want empty fields to keep array-indices constant!
+
+
+
+## v 0.8.1
+released **2026-01-27**, including:
+ - fixed some UnitTests
+
+
+
+## v 0.8.0
+released **2026-01-23**, including:
+ - **new Feature**: added more control for InMemoryRepository regarding the usage of Shared Virtual Dbs
+ - centralized redundant Sorting and Paging methods
+ - fixed dynamic-link problems
+ - refactored parts of several classes to use clean Linq-Expressions instead of strings+Linq.Dynamic
+
+
+
+## v 0.7.3
+released **2026-01-22**, including:
+ - fixed GetEntities can handle 'IN' (Contains) Expressions with Empty Arrays
+
+
+
+## v 0.7.2
+released **2026-01-22**, including:
+ - fixed Linq-Support for variables within expressions
 
 
 

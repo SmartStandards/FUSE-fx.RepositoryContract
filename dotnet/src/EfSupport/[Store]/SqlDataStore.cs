@@ -6,7 +6,6 @@ using System.Data.Entity;
 using System.Data.ModelDescription;
 using System.Linq;
 using System.Reflection;
-using System.Linq.Dynamic.Core;
 using System.Data.Fuse.Ef.InstanceManagement;
 using System.Data.Fuse.Sql;
 using System.Data.ModelDescription.Convenience;
@@ -50,6 +49,18 @@ namespace System.Data.Fuse.Ef {
       _ConnectionProvider = connectionProvider;
       _ManagedTypes = managedTypes;
       _SchemaRoot = ModelReader.GetSchema(managedTypes.Select((mt) => mt.Item1).ToArray(), true);
+      this._TableNameGetter = tableNameGetter != null ? tableNameGetter : (EntitySchema es) => es.NamePlural;
+      this._SchemaName = schemaName;
+    }
+
+    public SqlDataStore(
+      IDbConnectionProvider connectionProvider,
+      SchemaRoot schemaRoot,
+      Func<EntitySchema, string> tableNameGetter = null,
+      string schemaName = null
+    ) {
+      _ConnectionProvider = connectionProvider;      
+      _SchemaRoot = schemaRoot;
       this._TableNameGetter = tableNameGetter != null ? tableNameGetter : (EntitySchema es) => es.NamePlural;
       this._SchemaName = schemaName;
     }
