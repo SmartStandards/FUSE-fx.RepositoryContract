@@ -53,6 +53,9 @@
     <Compile Include="$(MSBuildThisFileDirectory)RepositoryCapabilities.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)IUniversalRepository.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)IRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\ReplicatingRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\ReplicatingUniversalRepository.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Convenience\ReplicationSupport.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\ConversionExtensions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Convenience\QueryExtensions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)EntityRef[s].cs" />
