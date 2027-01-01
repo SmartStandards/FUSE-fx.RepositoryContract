@@ -16,7 +16,7 @@ Status: **in progress; not release-ready**. Leading implementation ledger; origi
 | ID | Priority | Status | Acceptance / findings |
 |---|---|---|---|
 | C01 | P0 | Implemented, build pending | Merge master; align default limit 500; preserve missing key positions by delegating key reads. |
-| C02 | P0 | Partial | Shared bounded cache core; strict wait releases lock, detached entries cannot publish, deterministic clock, hard absolute expiry, bounded background concurrency. Remaining: key cache integration, mutable result/input snapshots, eviction during active reads and concurrency stress tests. |
+| C02 | P0 | Partial | Shared bounded cache core; strict wait releases lock, detached entries cannot publish, deterministic clock, hard absolute expiry, bounded background concurrency. Remaining: key cache integration, mutable result/input snapshots, runtime verification of adversarial concurrency suite and further integration tests. |
 | C03 | P0 | Partial | Length-prefixed query keys use actual predicate values, not debug strings. Projection/key cache temporarily bypassed. Remaining: snapshot mutable request inputs, canonical ordering, projection completeness, composite key parity. |
 | C04 | P0 | Partial | Unsafe patching replaced by conservative invalidation after authoritative writes. Remaining: concurrent write/read fencing, generated key and AutoValue tests, safe scoped patching, paging, counts and key change. |
 | C05 | P1 | Open | Prefetch currently expires entries only; implement registered query plans, true prefetch and bounded refresh scheduling. |
@@ -31,7 +31,7 @@ Status: **in progress; not release-ready**. Leading implementation ledger; origi
 - Patch mode currently invalidates instead of patching. This is a conservative temporary behavior, not completion of the original performance requirement.
 - Decoupled mode intentionally permits stale data. It must not be used where read-after-write consistency is required.
 - Query values are currently exposed by reference; callers can mutate cached data. Define a snapshot/ownership policy before release.
-- Strict refresh joins through Monitor.Wait outside the backend execution; invalidation detaches entries and obsolete synchronous results retry. Eviction may cause duplicate concurrent loads; stress tests pending.
+- Strict refresh joins through Monitor.Wait outside the backend execution; invalidation detaches entries and obsolete synchronous results retry. Eviction may cause duplicate concurrent loads, but successful reads no longer retry solely due to eviction. Adversarial tests added; execution pending.
 - Prefetch remains incomplete; query diagnostics available. Background failures counted, logging/error reporting still pending.
 - Cache keys must not leak data or merge requests from different security contexts. No authorization mechanism is added by this feature.
 - No build or test execution has been verified in this increment.
@@ -45,3 +45,7 @@ Master merged into CacheRepo (821d1a8). Original source audited. Removed unsafe 
 ### 2027-01-01 — Stabilization increment 2
 
 Replaced the original nested entry and FIFO queue with a shared bounded LRU-style cache core. Backend calls run outside entry locks; detached entries cannot publish to replacements. Added hard absolute expiry, capped concurrent background refreshes, injectable UTC clock, and immutable diagnostic snapshots. Added deterministic strict-expiry and capacity regressions. Removed placeholder prefetch worker; actual registered-query prefetch remains open. Capacity must be positive; lifetime options are captured at construction. Automatic enablement now propagates CountAll failures instead of silently swallowing them; compatibility review pending. No build/test execution verified.
+
+### 2027-01-01 — Concurrency penetration increment
+
+Concurrency is a P0 release gate. Added RepositoryCacheConcurrencyTests with dedicated workers, logical time, explicit gates and bounded watchdogs. Nine directed scenarios cover cold stampedes, independent-key progress, invalidation during cold/background loads, eviction during active reads, stale/strict interaction, failed loads, hard absolute expiry and bounded background admission. Three seeded stress cases each execute 32,000 mixed operations (96,000 total), checking cross-key isolation, resident capacity and failures. Identified and fixed potential retry livelock under eviction: distinguish invalidation epochs from capacity eviction. Remaining: run repeatedly on supported runtimes, add wrapper write/read integration races, concurrent generated keys and projections, snapshot mutation and authorization scope tests when those features are implemented. No build/test execution verified yet.

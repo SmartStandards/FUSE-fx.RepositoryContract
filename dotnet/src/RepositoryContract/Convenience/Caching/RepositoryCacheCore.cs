@@ -20,6 +20,7 @@ namespace System.Data.Fuse.Convenience.Caching {
       internal DateTime _Expires;
       internal int _Stage;
       internal long _Access;
+      internal long _Epoch;
     }
 
     private readonly object _Sync = new object();
@@ -31,6 +32,7 @@ namespace System.Data.Fuse.Convenience.Caching {
     private readonly int _Capacity;
     private readonly int _MaxBackgroundRefreshes;
     private long _Sequence;
+    private long _Epoch;
     private long _Hits;
     private long _Misses;
     private long _Refreshes;
@@ -82,6 +84,7 @@ namespace System.Data.Fuse.Convenience.Caching {
             _Entries.Remove(victim);
           }
           entry = new Entry();
+          entry._Epoch = _Epoch;
           _Entries.Add(key, entry);
         }
         entry._Access = ++_Sequence;
@@ -100,6 +103,7 @@ namespace System.Data.Fuse.Convenience.Caching {
     /// <summary>Detaches all entries without waiting for in-flight backend operations.</summary>
     internal void Clear() {
       lock (_Sync) {
+        _Epoch++;
         _Entries.Clear();
       }
     }
@@ -169,10 +173,13 @@ namespace System.Data.Fuse.Convenience.Caching {
         }
         // Never hold the entry lock while executing the backend.
         T result = this.Load(key, entry, loader);
-        if (this.IsCurrent(key, entry)) {
-          return result;
+        lock (_Sync) {
+          if (entry._Epoch == _Epoch) {
+            // Eviction alone does not invalidate the authoritative result.
+            return result;
+          }
         }
-        // An overlapping write or eviction detached the result. Retry against the current entry.
+        // A write invalidated the generation. Retry against the current entry.
       }
     }
 
