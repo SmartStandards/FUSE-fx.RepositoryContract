@@ -18,9 +18,6 @@ namespace System.Data.Fuse.Convenience.Caching {
     private readonly IRepository<TEntity, TKey> _InnerRepository;
     private readonly CachedRepositoryOptions<TEntity, TKey> _Options;
 
-    private readonly ConcurrentDictionary<TKey, TEntity> _EntityByKeyCache;
-    private readonly ConcurrentDictionary<TKey, EntityRef<TKey>> _RefByKeyCache;
-    private readonly ConcurrentDictionary<TKey, Dictionary<string, object>> _FieldsByKeyCache;
 
     private readonly ConcurrentDictionary<string, CacheEntry> _QueryCache;
     private readonly ConcurrentQueue<string> _QueryCacheFifoKeys;
@@ -37,7 +34,7 @@ namespace System.Data.Fuse.Convenience.Caching {
     private long _RefreshCount;
     private int _ActiveRefreshCount;
 
-    // DateTime atomar über Ticks speichern (UTC)
+    // DateTime atomar Ã¼ber Ticks speichern (UTC)
     private long _LastRefreshAttemptUtcTicks;
     private long _LastSuccessfulRefreshUtcTicks;
 
@@ -56,9 +53,6 @@ namespace System.Data.Fuse.Convenience.Caching {
       _InnerRepository = innerRepository;
       _Options = options;
 
-      _EntityByKeyCache = new ConcurrentDictionary<TKey, TEntity>();
-      _RefByKeyCache = new ConcurrentDictionary<TKey, EntityRef<TKey>>();
-      _FieldsByKeyCache = new ConcurrentDictionary<TKey, Dictionary<string, object>>();
 
       _QueryCache = new ConcurrentDictionary<string, CacheEntry>(StringComparer.Ordinal);
       _QueryCacheFifoKeys = new ConcurrentQueue<string>();
@@ -83,220 +77,101 @@ namespace System.Data.Fuse.Convenience.Caching {
       return _InnerRepository.GetCapabilities();
     }
 
-    public EntityRef<TKey>[] GetEntityRefs(ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0) {
+    public EntityRef<TKey>[] GetEntityRefs(ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0) {
       this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityRefs", filter, null, null, sortedBy, limit, skip);
 
       EntityRef<TKey>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
         EntityRef<TKey>[] loaded = _InnerRepository.GetEntityRefs(filter, sortedBy, limit, skip);
-        this.SeedKeyRefCache(loaded);
+
         return loaded;
       });
 
       return result;
     }
 
-    public EntityRef<TKey>[] GetEntityRefsBySearchExpression(string searchExpression, string[] sortedBy, int limit = 100, int skip = 0) {
+    public EntityRef<TKey>[] GetEntityRefsBySearchExpression(string searchExpression, string[] sortedBy, int limit = 500, int skip = 0) {
       this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityRefsBySearchExpression", null, searchExpression, null, sortedBy, limit, skip);
 
       EntityRef<TKey>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
         EntityRef<TKey>[] loaded = _InnerRepository.GetEntityRefsBySearchExpression(searchExpression, sortedBy, limit, skip);
-        this.SeedKeyRefCache(loaded);
+
         return loaded;
       });
 
       return result;
     }
 
+    /// <summary>Loads values in the exact requested key order, preserving missing slots.</summary>
     public EntityRef<TKey>[] GetEntityRefsByKey(TKey[] keysToLoad) {
-      this.TryStartPrefetchIfRequested();
-      if (keysToLoad == null) {
-        return new EntityRef<TKey>[0];
-      }
-
-      EntityRef<TKey>[] fromCache = new EntityRef<TKey>[keysToLoad.Length];
-      List<TKey> missing = new List<TKey>(keysToLoad.Length);
-
-      int i;
-      for (i = 0; i < keysToLoad.Length; i++) {
-        TKey key = keysToLoad[i];
-        EntityRef<TKey> cached;
-        if (_RefByKeyCache.TryGetValue(key, out cached)) {
-          fromCache[i] = cached;
-          this.IncrementHit();
-        }
-        else {
-          fromCache[i] = null;
-          missing.Add(key);
-          this.IncrementMiss();
-        }
-      }
-
-      if (missing.Count == 0) {
-        return this.FilterNull(fromCache);
-      }
-
-      EntityRef<TKey>[] loaded = _InnerRepository.GetEntityRefsByKey(missing.ToArray());
-      this.SeedKeyRefCache(loaded);
-
-      Dictionary<TKey, EntityRef<TKey>> loadedMap = this.ToRefMap(loaded);
-
-      for (i = 0; i < keysToLoad.Length; i++) {
-        if (fromCache[i] == null) {
-          TKey key = keysToLoad[i];
-          EntityRef<TKey> loadedRef;
-          if (loadedMap.TryGetValue(key, out loadedRef)) {
-            fromCache[i] = loadedRef;
-          }
-        }
-      }
-
-      return this.FilterNull(fromCache);
+      // Key entries currently have no lifetime policy. Bypass them rather than serve indefinitely stale data.
+      return _InnerRepository.GetEntityRefsByKey(keysToLoad);
     }
 
-    public TEntity[] GetEntities(ExpressionTree filter, string[] sortedBy, int limit = 100, int skip = 0) {
+    public TEntity[] GetEntities(ExpressionTree filter, string[] sortedBy, int limit = 500, int skip = 0) {
       this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntities", filter, null, null, sortedBy, limit, skip);
 
       TEntity[] result = this.TryGetOrLoadQuery(cacheKey, () => {
         TEntity[] loaded = _InnerRepository.GetEntities(filter, sortedBy, limit, skip);
-        this.SeedKeyEntityCache(loaded);
+
         return loaded;
       });
 
       return result;
     }
 
-    public TEntity[] GetEntitiesBySearchExpression(string searchExpression, string[] sortedBy, int limit = 100, int skip = 0) {
+    public TEntity[] GetEntitiesBySearchExpression(string searchExpression, string[] sortedBy, int limit = 500, int skip = 0) {
       this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntitiesBySearchExpression", null, searchExpression, null, sortedBy, limit, skip);
 
       TEntity[] result = this.TryGetOrLoadQuery(cacheKey, () => {
         TEntity[] loaded = _InnerRepository.GetEntitiesBySearchExpression(searchExpression, sortedBy, limit, skip);
-        this.SeedKeyEntityCache(loaded);
+
         return loaded;
       });
 
       return result;
     }
 
+    /// <summary>Loads values in the exact requested key order, preserving missing slots.</summary>
     public TEntity[] GetEntitiesByKey(TKey[] keysToLoad) {
-      this.TryStartPrefetchIfRequested();
-      if (keysToLoad == null) {
-        return new TEntity[0];
-      }
-
-      TEntity[] fromCache = new TEntity[keysToLoad.Length];
-      List<TKey> missing = new List<TKey>(keysToLoad.Length);
-
-      int i;
-      for (i = 0; i < keysToLoad.Length; i++) {
-        TKey key = keysToLoad[i];
-        TEntity cached;
-        if (_EntityByKeyCache.TryGetValue(key, out cached)) {
-          fromCache[i] = cached;
-          this.IncrementHit();
-        }
-        else {
-          fromCache[i] = null;
-          missing.Add(key);
-          this.IncrementMiss();
-        }
-      }
-
-      if (missing.Count == 0) {
-        return this.FilterNull(fromCache);
-      }
-
-      TEntity[] loaded = _InnerRepository.GetEntitiesByKey(missing.ToArray());
-      this.SeedKeyEntityCache(loaded);
-
-      Dictionary<TKey, TEntity> loadedMap = this.ToEntityMap(loaded);
-
-      for (i = 0; i < keysToLoad.Length; i++) {
-        if (fromCache[i] == null) {
-          TKey key = keysToLoad[i];
-          TEntity loadedEntity;
-          if (loadedMap.TryGetValue(key, out loadedEntity)) {
-            fromCache[i] = loadedEntity;
-          }
-        }
-      }
-
-      return this.FilterNull(fromCache);
+      // Key entries currently have no lifetime policy. Bypass them rather than serve indefinitely stale data.
+      return _InnerRepository.GetEntitiesByKey(keysToLoad);
     }
 
-    public Dictionary<string, object>[] GetEntityFields(ExpressionTree filter, string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0) {
+    public Dictionary<string, object>[] GetEntityFields(ExpressionTree filter, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0) {
       this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityFields", filter, null, includedFieldNames, sortedBy, limit, skip);
 
       Dictionary<string, object>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
         Dictionary<string, object>[] loaded = _InnerRepository.GetEntityFields(filter, includedFieldNames, sortedBy, limit, skip);
-        this.SeedKeyFieldsCache(loaded);
+
         return loaded;
       });
 
       return result;
     }
 
-    public Dictionary<string, object>[] GetEntityFieldsBySearchExpression(string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit = 100, int skip = 0) {
+    public Dictionary<string, object>[] GetEntityFieldsBySearchExpression(string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit = 500, int skip = 0) {
       this.TryStartPrefetchIfRequested();
       string cacheKey = this.BuildQueryKey("GetEntityFieldsBySearchExpression", null, searchExpression, includedFieldNames, sortedBy, limit, skip);
 
       Dictionary<string, object>[] result = this.TryGetOrLoadQuery(cacheKey, () => {
         Dictionary<string, object>[] loaded = _InnerRepository.GetEntityFieldsBySearchExpression(searchExpression, includedFieldNames, sortedBy, limit, skip);
-        this.SeedKeyFieldsCache(loaded);
+
         return loaded;
       });
 
       return result;
     }
 
+    /// <summary>Loads projected fields in the exact requested key order.</summary>
     public Dictionary<string, object>[] GetEntityFieldsByKey(TKey[] keysToLoad, string[] includedFieldNames) {
-      this.TryStartPrefetchIfRequested();
-      if (keysToLoad == null) {
-        return new Dictionary<string, object>[0];
-      }
-
-      Dictionary<string, object>[] fromCache = new Dictionary<string, object>[keysToLoad.Length];
-      List<TKey> missing = new List<TKey>(keysToLoad.Length);
-
-      int i;
-      for (i = 0; i < keysToLoad.Length; i++) {
-        TKey key = keysToLoad[i];
-        Dictionary<string, object> cached;
-        if (_FieldsByKeyCache.TryGetValue(key, out cached)) {
-          fromCache[i] = this.FilterFieldDictionary(cached, includedFieldNames);
-          this.IncrementHit();
-        }
-        else {
-          fromCache[i] = null;
-          missing.Add(key);
-          this.IncrementMiss();
-        }
-      }
-
-      if (missing.Count == 0) {
-        return this.FilterNull(fromCache);
-      }
-
-      Dictionary<string, object>[] loaded = _InnerRepository.GetEntityFieldsByKey(missing.ToArray(), includedFieldNames);
-      this.SeedKeyFieldsCache(loaded);
-
-      Dictionary<TKey, Dictionary<string, object>> loadedMap = this.ToFieldsMap(loaded);
-
-      for (i = 0; i < keysToLoad.Length; i++) {
-        if (fromCache[i] == null) {
-          TKey key = keysToLoad[i];
-          Dictionary<string, object> loadedFields;
-          if (loadedMap.TryGetValue(key, out loadedFields)) {
-            fromCache[i] = loadedFields;
-          }
-        }
-      }
-
-      return this.FilterNull(fromCache);
+      // A projection may omit the key or contain only a subset of cached fields.
+      // Delegate until projection-aware cache entries are implemented.
+      return _InnerRepository.GetEntityFieldsByKey(keysToLoad, includedFieldNames);
     }
 
     public int CountAll() {
@@ -334,22 +209,9 @@ namespace System.Data.Fuse.Convenience.Caching {
       return _InnerRepository.CountBySearchExpression(searchExpression);
     }
 
+    /// <summary>Checks existence against the authoritative repository.</summary>
     public bool ContainsKey(TKey key) {
-      this.TryStartPrefetchIfRequested();
-
-      if (_EntityByKeyCache.ContainsKey(key)) {
-        this.IncrementHit();
-        return true;
-      }
-
-      bool exists = _InnerRepository.ContainsKey(key);
-      if (exists) {
-        this.IncrementMiss();
-      }
-      else {
-        this.IncrementMiss();
-      }
-      return exists;
+      return _InnerRepository.ContainsKey(key);
     }
 
     public Dictionary<string, object> AddOrUpdateEntityFields(Dictionary<string, object> fields) {
@@ -495,120 +357,75 @@ namespace System.Data.Fuse.Convenience.Caching {
       Interlocked.Decrement(ref _ActiveRefreshCount);
     }
 
+    /// <summary>Builds an unambiguous cache key without relying on debug formatting.</summary>
     private string BuildQueryKey(string methodName, ExpressionTree filter, string searchExpression, string[] includedFieldNames, string[] sortedBy, int limit, int skip) {
-      StringBuilder sb = new StringBuilder(512);
-      sb.Append(methodName);
-      sb.Append("|");
-      sb.Append("origin=");
-      sb.Append(this.GetOriginIdentity());
-      sb.Append("|");
-
-      if (filter != null) {
-        sb.Append("filter=");
-        sb.Append(this.StabilizeExpressionTree(filter));
-        sb.Append("|");
-      }
-      else {
-        sb.Append("filter=");
-        sb.Append("-");
-        sb.Append("|");
-      }
-
-      if (searchExpression != null) {
-        sb.Append("search=");
-        sb.Append(searchExpression);
-        sb.Append("|");
-      }
-      else {
-        sb.Append("search=");
-        sb.Append("-");
-        sb.Append("|");
-      }
-
-      if (includedFieldNames != null) {
-        sb.Append("fields=");
-        sb.Append(string.Join(",", includedFieldNames));
-        sb.Append("|");
-      }
-      else {
-        sb.Append("fields=");
-        sb.Append("-");
-        sb.Append("|");
-      }
-
-      if (sortedBy != null) {
-        sb.Append("sort=");
-        sb.Append(string.Join(",", sortedBy));
-        sb.Append("|");
-      }
-      else {
-        sb.Append("sort=");
-        sb.Append("-");
-        sb.Append("|");
-      }
-
-      sb.Append("limit=");
-      sb.Append(limit.ToString(CultureInfo.InvariantCulture));
-      sb.Append("|");
-
-      sb.Append("skip=");
-      sb.Append(skip.ToString(CultureInfo.InvariantCulture));
-
-      return sb.ToString();
+      StringBuilder builder = new StringBuilder(512);
+      this.AppendKeyPart(builder, methodName);
+      this.AppendKeyPart(builder, this.GetOriginIdentity());
+      this.AppendExpressionTree(builder, filter);
+      this.AppendKeyPart(builder, searchExpression);
+      this.AppendKeyArray(builder, includedFieldNames);
+      this.AppendKeyArray(builder, sortedBy);
+      this.AppendKeyPart(builder, limit.ToString(CultureInfo.InvariantCulture));
+      this.AppendKeyPart(builder, skip.ToString(CultureInfo.InvariantCulture));
+      return builder.ToString();
     }
 
-    private string StabilizeExpressionTree(ExpressionTree tree) {
-      StringBuilder sb = new StringBuilder(256);
-      this.AppendExpressionTree(sb, tree);
-      return sb.ToString();
-    }
-
-    private void AppendExpressionTree(StringBuilder sb, ExpressionTree tree) {
-      if (tree == null) {
-        sb.Append("null");
+    /// <summary>Encodes null separately from every possible string.</summary>
+    private void AppendKeyPart(StringBuilder builder, string value) {
+      if (value == null) {
+        builder.Append("-1:");
         return;
       }
+      builder.Append(value.Length.ToString(CultureInfo.InvariantCulture));
+      builder.Append(':');
+      builder.Append(value);
+    }
 
-      sb.Append("{");
-      sb.Append("all=");
-      sb.Append(tree.MatchAll ? "1" : "0");
-      sb.Append(",neg=");
-      sb.Append(tree.Negate ? "1" : "0");
-
-      if (tree.Predicates != null) {
-        FieldPredicate[] preds = tree.Predicates
-          .OrderBy((p) => p.FieldName, StringComparer.Ordinal)
-          .ThenBy((p) => p.Operator, StringComparer.Ordinal)
-          .ThenBy((p) => p.ToString(), StringComparer.Ordinal)
-          .ToArray();
-
-        sb.Append(",p=[");
-        int i;
-        for (i = 0; i < preds.Length; i++) {
-          if (i > 0) {
-            sb.Append(";");
-          }
-          FieldPredicate p = preds[i];
-          sb.Append(p.FieldName);
-          sb.Append(p.Operator);
-          sb.Append(p.ToString());
-        }
-        sb.Append("]");
+    /// <summary>Preserves the order and boundaries of query arguments.</summary>
+    private void AppendKeyArray(StringBuilder builder, string[] values) {
+      if (values == null) {
+        this.AppendKeyPart(builder, null);
+        return;
       }
-
-      if (tree.SubTree != null) {
-        sb.Append(",s=[");
-        int j;
-        for (j = 0; j < tree.SubTree.Count; j++) {
-          if (j > 0) {
-            sb.Append("|");
-          }
-          this.AppendExpressionTree(sb, tree.SubTree[j]);
-        }
-        sb.Append("]");
+      this.AppendKeyPart(builder, values.Length.ToString(CultureInfo.InvariantCulture));
+      foreach (string value in values) {
+        this.AppendKeyPart(builder, value);
       }
+    }
 
-      sb.Append("}");
+    /// <summary>Encodes the structured filter using its actual contract fields.</summary>
+    private void AppendExpressionTree(StringBuilder builder, ExpressionTree tree) {
+      if (tree == null) {
+        this.AppendKeyPart(builder, null);
+        return;
+      }
+      this.AppendKeyPart(builder, "tree");
+      this.AppendKeyPart(builder, tree.MatchAll.ToString());
+      this.AppendKeyPart(builder, tree.Negate.ToString());
+      if (tree.Predicates == null) {
+        this.AppendKeyPart(builder, null);
+      } else {
+        this.AppendKeyPart(builder, tree.Predicates.Count.ToString(CultureInfo.InvariantCulture));
+        foreach (FieldPredicate predicate in tree.Predicates) {
+          if (predicate == null) {
+            this.AppendKeyPart(builder, null);
+          } else {
+            this.AppendKeyPart(builder, "predicate");
+            this.AppendKeyPart(builder, predicate.FieldName);
+            this.AppendKeyPart(builder, predicate.Operator);
+            this.AppendKeyPart(builder, predicate.ValueSerialized);
+          }
+        }
+      }
+      if (tree.SubTree == null) {
+        this.AppendKeyPart(builder, null);
+      } else {
+        this.AppendKeyPart(builder, tree.SubTree.Count.ToString(CultureInfo.InvariantCulture));
+        foreach (ExpressionTree subtree in tree.SubTree) {
+          this.AppendExpressionTree(builder, subtree);
+        }
+      }
     }
 
     private T TryGetOrLoadQuery<T>(string cacheKey, Func<T> loader) {
@@ -654,22 +471,12 @@ namespace System.Data.Fuse.Convenience.Caching {
             return (T)entry.Value;
           }
 
-          // strict mode => block until refreshed
-          this.TryStartRefreshSingleFlight(entry, cacheKey, loader, nowUtc, "StrictExpired");
-          if (entry.RefreshTask != null) {
-            entry.RefreshTask.Wait();
-          }
-
-          if (entry.Value != null) {
-            this.IncrementHit();
-            return (T)entry.Value;
-          }
-
-          this.IncrementMiss();
-          return loader();
+          // Strict reads must never wait for a worker that needs this lock.
+          // Refresh synchronously and invalidate any older background publication.
+          entry.Generation = entry.Generation + 1;
         }
 
-        // cold miss
+        // Cold miss or strict refresh. Exceptions propagate to the caller.
         this.IncrementMiss();
 
         entry.IsRefreshing = true;
@@ -687,6 +494,7 @@ namespace System.Data.Fuse.Convenience.Caching {
           entry.Stage = 0;
           entry.ExpiresUtc = this.ComputeNextExpiryUtc(entry.CreatedUtc, entry.Stage, nowUtc);
           entry.IsRefreshing = false;
+          entry.RefreshTask = null;
 
           Interlocked.Exchange(ref _LastSuccessfulRefreshUtcTicks , DateTime.UtcNow.Ticks);
           return loaded;
@@ -737,8 +545,10 @@ namespace System.Data.Fuse.Convenience.Caching {
           //DevLogger.LogError(ex);
 
           lock (entry.SyncRoot) {
-            entry.IsRefreshing = false;
-            entry.RefreshTask = null;
+            if (entry.Generation == generation) {
+              entry.IsRefreshing = false;
+              entry.RefreshTask = null;
+            }
           }
 
         }
@@ -837,285 +647,42 @@ namespace System.Data.Fuse.Convenience.Caching {
       //DevLogger.LogTrace(0, 99999, "Prefetch scheduled: " + reason);
     }
 
-    private void SeedKeyEntityCache(TEntity[] entities) {
-      if (entities == null) {
-        return;
-      }
-      if (_Options.KeySelector == null) {
-        return;
-      }
-
-      int i;
-      for (i = 0; i < entities.Length; i++) {
-        TEntity entity = entities[i];
-        if (entity == null) {
-          continue;
-        }
-        TKey key = _Options.KeySelector(entity);
-        _EntityByKeyCache[key] = entity;
-      }
-    }
-
-    private void SeedKeyRefCache(EntityRef<TKey>[] refs) {
-      if (refs == null) {
-        return;
-      }
-
-      int i;
-      for (i = 0; i < refs.Length; i++) {
-        EntityRef<TKey> er = refs[i];
-        if (er == null) {
-          continue;
-        }
-
-        TKey key;
-        if (this.TryGetEntityRefKey(er, out key)) {
-          _RefByKeyCache[key] = er;
-        }
-      }
-    }
-
-    private void SeedKeyFieldsCache(Dictionary<string, object>[] fields) {
-      if (fields == null) {
-        return;
-      }
-
-      int i;
-      for (i = 0; i < fields.Length; i++) {
-        Dictionary<string, object> bag = fields[i];
-        if (bag == null) {
-          continue;
-        }
-
-        TKey key;
-        if (this.TryExtractKeyFromFields(bag, out key)) {
-          _FieldsByKeyCache[key] = bag;
-        }
-      }
-    }
-
-    private bool TryGetEntityRefKey(EntityRef<TKey> entityRef, out TKey key) {
-      key = default(TKey);
-
-      if (entityRef == null) {
-        return false;
-      }
-
-      PropertyInfo prop = entityRef.GetType().GetProperty("Key", BindingFlags.Public | BindingFlags.Instance);
-      if (prop == null) {
-        return false;
-      }
-
-      object value = prop.GetValue(entityRef, null);
-      if (value == null) {
-        return false;
-      }
-
-      if (value is TKey) {
-        key = (TKey)value;
-        return true;
-      }
-
-      return false;
-    }
-
-    private bool TryExtractKeyFromFields(Dictionary<string, object> fields, out TKey key) {
-      key = default(TKey);
-
-      if (fields == null) {
-        return false;
-      }
-
-      if (_Options.KeyFromFieldDictionary != null) {
-        try {
-          key = _Options.KeyFromFieldDictionary(fields);
-          return true;
-        }
-        catch (Exception ex) { 
-          //DevLogger.LogError(ex);
-          return false;
-        }
-      }
-
-      string[] names = _Options.KeyFieldNames;
-      if (names == null || names.Length == 0) {
-        return false;
-      }
-
-      if (names.Length == 1) {
-        object raw;
-        if (!fields.TryGetValue(names[0], out raw)) {
-          return false;
-        }
-        if (raw == null) {
-          return false;
-        }
-        if (raw is TKey) {
-          key = (TKey)raw;
-          return true;
-        }
-
-        try {
-          key = (TKey)Convert.ChangeType(raw, typeof(TKey), CultureInfo.InvariantCulture);
-          return true;
-        }
-        catch (Exception ex) {
-          //DevLogger.LogError(ex);
-          return false;
-        }
-      }
-
-      // Composite keys are not supported here without a custom extractor.
-      return false;
-    }
-
+    /// <summary>Invalidates cached results after an authoritative write.</summary>
     private void ProcessChangeFromEntity(TEntity entity, ChangeKind kind) {
-      if (_Options.ChangeProcessing == ChangeProcessing.Decoupled) {
-        return;
+      if (_Options.ChangeProcessing != ChangeProcessing.Decoupled) {
+        this.InvalidateAll("ProcessChangeFromEntity");
       }
-
-      if (_Options.ChangeProcessing == ChangeProcessing.Invalidate) {
-        this.InvalidateAll("Change.Entity." + kind.ToString());
-        return;
-      }
-
-      // Patch
-      if (entity == null) {
-        return;
-      }
-
-      if (_Options.KeySelector == null) {
-        //DevLogger.LogTrace(0, 99999, "Patch skipped: KeySelector is missing.");
-        this.InvalidateAll("PatchFallback.MissingKeySelector");
-        return;
-      }
-
-      TKey key = _Options.KeySelector(entity);
-
-      _EntityByKeyCache[key] = entity;
-      this.PatchQueryCachesByKey(key, entity, null, false);
     }
 
+    /// <summary>Invalidates cached results after an authoritative write.</summary>
     private void ProcessChangeFromFields(Dictionary<string, object> fields, ChangeKind kind) {
-      if (_Options.ChangeProcessing == ChangeProcessing.Decoupled) {
-        return;
+      if (_Options.ChangeProcessing != ChangeProcessing.Decoupled) {
+        this.InvalidateAll("ProcessChangeFromFields");
       }
-
-      if (_Options.ChangeProcessing == ChangeProcessing.Invalidate) {
-        this.InvalidateAll("Change.Fields." + kind.ToString());
-        return;
-      }
-
-      // Patch
-      if (fields == null) {
-        return;
-      }
-
-      TKey key;
-      if (!this.TryExtractKeyFromFields(fields, out key)) {
-        ///DevLogger.LogTrace(0, 99999, "Patch skipped: key cannot be extracted from field dictionary.");
-        this.InvalidateAll("PatchFallback.MissingKeyInFields");
-        return;
-      }
-
-      _FieldsByKeyCache[key] = fields;
-      this.PatchQueryCachesByKey(key, null, fields, false);
     }
 
+    /// <summary>Invalidates cached results after an authoritative write.</summary>
     private void ProcessDelete(TKey[] deletedKeys) {
-      if (_Options.ChangeProcessing == ChangeProcessing.Decoupled) {
-        return;
-      }
-
-      if (_Options.ChangeProcessing == ChangeProcessing.Invalidate) {
-        this.InvalidateAll("Delete.Invalidate");
-        return;
-      }
-
-      // Patch delete
-      if (deletedKeys == null) {
-        return;
-      }
-
-      int i;
-      for (i = 0; i < deletedKeys.Length; i++) {
-        TKey key = deletedKeys[i];
-        TEntity removedEntity;
-        EntityRef<TKey> removedRef;
-        Dictionary<string, object> removedFields;
-
-        _EntityByKeyCache.TryRemove(key, out removedEntity);
-        _RefByKeyCache.TryRemove(key, out removedRef);
-        _FieldsByKeyCache.TryRemove(key, out removedFields);
-
-        this.PatchQueryCachesByKey(key, null, null, true);
+      if (_Options.ChangeProcessing != ChangeProcessing.Decoupled) {
+        this.InvalidateAll("ProcessDelete");
       }
     }
 
+    /// <summary>Invalidates cached results after an authoritative write.</summary>
     private void ProcessMassChange(TKey[] updatedKeys) {
-      if (_Options.ChangeProcessing == ChangeProcessing.Decoupled) {
-        return;
+      if (_Options.ChangeProcessing != ChangeProcessing.Decoupled) {
+        this.InvalidateAll("ProcessMassChange");
       }
-
-      if (_Options.ChangeProcessing == ChangeProcessing.Invalidate) {
-        this.InvalidateAll("Massupdate.Invalidate");
-        return;
-      }
-
-      // Patch best-effort: we can only invalidate query caches or refresh by keys.
-      // To avoid expensive reloads here, we patch by removing potentially stale entities and let next read re-load.
-      if (updatedKeys == null) {
-        return;
-      }
-
-      int i;
-      for (i = 0; i < updatedKeys.Length; i++) {
-        TKey key = updatedKeys[i];
-        TEntity removedEntity;
-        _EntityByKeyCache.TryRemove(key, out removedEntity);
-
-        Dictionary<string, object> removedFields;
-        _FieldsByKeyCache.TryRemove(key, out removedFields);
-
-        EntityRef<TKey> removedRef;
-        _RefByKeyCache.TryRemove(key, out removedRef);
-      }
-
-      this.InvalidateQueryCacheOnly("Massupdate.PatchInvalidateQueries");
     }
 
+    /// <summary>Invalidates cached results after an authoritative write.</summary>
     private void ProcessKeyChange(TKey currentKey, TKey newKey) {
-      if (_Options.ChangeProcessing == ChangeProcessing.Decoupled) {
-        return;
+      if (_Options.ChangeProcessing != ChangeProcessing.Decoupled) {
+        this.InvalidateAll("ProcessKeyChange");
       }
-
-      if (_Options.ChangeProcessing == ChangeProcessing.Invalidate) {
-        this.InvalidateAll("KeyUpdate.Invalidate");
-        return;
-      }
-
-      TEntity entity;
-      if (_EntityByKeyCache.TryRemove(currentKey, out entity)) {
-        _EntityByKeyCache[newKey] = entity;
-      }
-
-      EntityRef<TKey> er;
-      if (_RefByKeyCache.TryRemove(currentKey, out er)) {
-        _RefByKeyCache[newKey] = er;
-      }
-
-      Dictionary<string, object> fields;
-      if (_FieldsByKeyCache.TryRemove(currentKey, out fields)) {
-        _FieldsByKeyCache[newKey] = fields;
-      }
-
-      this.InvalidateQueryCacheOnly("KeyUpdate.PatchInvalidateQueries");
     }
 
     private void InvalidateAll(string reason) {
-      _EntityByKeyCache.Clear();
-      _RefByKeyCache.Clear();
-      _FieldsByKeyCache.Clear();
 
       _QueryCache.Clear();
 
@@ -1130,310 +697,6 @@ namespace System.Data.Fuse.Convenience.Caching {
       if ((_Options.PrefetchTrigger & PrefetchTrigger.OnInvalidate) == PrefetchTrigger.OnInvalidate) {
         this.QueueBackgroundRefreshAllQueriesBestEffort("InvalidateQueries." + reason);
       }
-    }
-
-    private void PatchQueryCachesByKey(TKey key, TEntity entityOrNull, Dictionary<string, object> fieldsOrNull, bool isDelete) {
-      if (!this.IsQueryCacheEnabled()) {
-        return;
-      }
-
-      // Scan & patch best-effort (bounded by MaxQueryCacheEntries).
-      // If key extraction is impossible, we invalidate to avoid silent inconsistencies.
-
-      string[] queryKeys = _QueryCache.Keys.ToArray();
-      int i;
-      for (i = 0; i < queryKeys.Length; i++) {
-        string qk = queryKeys[i];
-
-        CacheEntry entry;
-        if (!_QueryCache.TryGetValue(qk, out entry)) {
-          continue;
-        }
-
-        lock (entry.SyncRoot) {
-          if (entry.Value == null) {
-            continue;
-          }
-
-          object value = entry.Value;
-
-          if (value is TEntity[]) {
-            if (entityOrNull == null && isDelete) {
-              entry.Value = this.RemoveEntityByKey((TEntity[])value, key);
-            }
-            else if (entityOrNull != null) {
-              entry.Value = this.UpsertEntityByKey((TEntity[])value, key, entityOrNull);
-            }
-          }
-          else if (value is EntityRef<TKey>[]) {
-            if (isDelete) {
-              entry.Value = this.RemoveEntityRefByKey((EntityRef<TKey>[])value, key);
-            }
-          }
-          else if (value is Dictionary<string, object>[]) {
-            if (isDelete) {
-              entry.Value = this.RemoveFieldsByKey((Dictionary<string, object>[])value, key);
-            }
-            else if (fieldsOrNull != null) {
-              entry.Value = this.UpsertFieldsByKey((Dictionary<string, object>[])value, key, fieldsOrNull);
-            }
-          }
-          else {
-            // Count results etc. => invalidate to avoid inconsistent totals.
-            _QueryCache.TryRemove(qk, out entry);
-          }
-        }
-      }
-    }
-
-    private TEntity[] RemoveEntityByKey(TEntity[] input, TKey key) {
-      if (input == null || input.Length == 0) {
-        return input;
-      }
-      if (_Options.KeySelector == null) {
-        return input;
-      }
-
-      List<TEntity> list = new List<TEntity>(input.Length);
-      int i;
-      for (i = 0; i < input.Length; i++) {
-        TEntity e = input[i];
-        if (e == null) {
-          continue;
-        }
-        TKey k = _Options.KeySelector(e);
-        if (!EqualityComparer<TKey>.Default.Equals(k, key)) {
-          list.Add(e);
-        }
-      }
-      return list.ToArray();
-    }
-
-    private TEntity[] UpsertEntityByKey(TEntity[] input, TKey key, TEntity entity) {
-      if (input == null) {
-        input = new TEntity[0];
-      }
-      if (_Options.KeySelector == null) {
-        return input;
-      }
-
-      int i;
-      for (i = 0; i < input.Length; i++) {
-        TEntity e = input[i];
-        if (e == null) {
-          continue;
-        }
-        TKey k = _Options.KeySelector(e);
-        if (EqualityComparer<TKey>.Default.Equals(k, key)) {
-          TEntity[] copy = (TEntity[])input.Clone();
-          copy[i] = entity;
-          return copy;
-        }
-      }
-
-      // Not found: append (best-effort; may be wrong for paging, but avoids data loss).
-      List<TEntity> list = new List<TEntity>(input.Length + 1);
-      list.AddRange(input);
-      list.Add(entity);
-      return list.ToArray();
-    }
-
-    private EntityRef<TKey>[] RemoveEntityRefByKey(EntityRef<TKey>[] input, TKey key) {
-      if (input == null || input.Length == 0) {
-        return input;
-      }
-
-      List<EntityRef<TKey>> list = new List<EntityRef<TKey>>(input.Length);
-      int i;
-      for (i = 0; i < input.Length; i++) {
-        EntityRef<TKey> er = input[i];
-        if (er == null) {
-          continue;
-        }
-        TKey k;
-        if (!this.TryGetEntityRefKey(er, out k)) {
-          // Cannot safely patch -> return unchanged
-          return input;
-        }
-        if (!EqualityComparer<TKey>.Default.Equals(k, key)) {
-          list.Add(er);
-        }
-      }
-      return list.ToArray();
-    }
-
-    private Dictionary<string, object>[] RemoveFieldsByKey(Dictionary<string, object>[] input, TKey key) {
-      if (input == null || input.Length == 0) {
-        return input;
-      }
-
-      List<Dictionary<string, object>> list = new List<Dictionary<string, object>>(input.Length);
-      int i;
-      for (i = 0; i < input.Length; i++) {
-        Dictionary<string, object> bag = input[i];
-        if (bag == null) {
-          continue;
-        }
-        TKey k;
-        if (!this.TryExtractKeyFromFields(bag, out k)) {
-          return input;
-        }
-        if (!EqualityComparer<TKey>.Default.Equals(k, key)) {
-          list.Add(bag);
-        }
-      }
-      return list.ToArray();
-    }
-
-    private Dictionary<string, object>[] UpsertFieldsByKey(Dictionary<string, object>[] input, TKey key, Dictionary<string, object> fields) {
-      if (input == null) {
-        input = new Dictionary<string, object>[0];
-      }
-
-      int i;
-      for (i = 0; i < input.Length; i++) {
-        Dictionary<string, object> bag = input[i];
-        if (bag == null) {
-          continue;
-        }
-        TKey k;
-        if (!this.TryExtractKeyFromFields(bag, out k)) {
-          return input;
-        }
-        if (EqualityComparer<TKey>.Default.Equals(k, key)) {
-          Dictionary<string, object>[] copy = (Dictionary<string, object>[])input.Clone();
-          copy[i] = fields;
-          return copy;
-        }
-      }
-
-      List<Dictionary<string, object>> list = new List<Dictionary<string, object>>(input.Length + 1);
-      list.AddRange(input);
-      list.Add(fields);
-      return list.ToArray();
-    }
-
-    private Dictionary<TKey, TEntity> ToEntityMap(TEntity[] entities) {
-      Dictionary<TKey, TEntity> map = new Dictionary<TKey, TEntity>();
-      if (entities == null) {
-        return map;
-      }
-      if (_Options.KeySelector == null) {
-        return map;
-      }
-
-      int i;
-      for (i = 0; i < entities.Length; i++) {
-        TEntity e = entities[i];
-        if (e == null) {
-          continue;
-        }
-        TKey k = _Options.KeySelector(e);
-        map[k] = e;
-      }
-      return map;
-    }
-
-    private Dictionary<TKey, EntityRef<TKey>> ToRefMap(EntityRef<TKey>[] refs) {
-      Dictionary<TKey, EntityRef<TKey>> map = new Dictionary<TKey, EntityRef<TKey>>();
-      if (refs == null) {
-        return map;
-      }
-
-      int i;
-      for (i = 0; i < refs.Length; i++) {
-        EntityRef<TKey> er = refs[i];
-        if (er == null) {
-          continue;
-        }
-        TKey key;
-        if (this.TryGetEntityRefKey(er, out key)) {
-          map[key] = er;
-        }
-      }
-      return map;
-    }
-
-    private Dictionary<TKey, Dictionary<string, object>> ToFieldsMap(Dictionary<string, object>[] fields) {
-      Dictionary<TKey, Dictionary<string, object>> map = new Dictionary<TKey, Dictionary<string, object>>();
-      if (fields == null) {
-        return map;
-      }
-
-      int i;
-      for (i = 0; i < fields.Length; i++) {
-        Dictionary<string, object> bag = fields[i];
-        if (bag == null) {
-          continue;
-        }
-        TKey key;
-        if (this.TryExtractKeyFromFields(bag, out key)) {
-          map[key] = bag;
-        }
-      }
-      return map;
-    }
-
-    private T[] FilterNull<T>(T[] arr) where T : class {
-      if (arr == null) {
-        return new T[0];
-      }
-
-      int count = 0;
-      int i;
-      for (i = 0; i < arr.Length; i++) {
-        if (arr[i] != null) {
-          count++;
-        }
-      }
-
-      if (count == arr.Length) {
-        return arr;
-      }
-
-      T[] filtered = new T[count];
-      int idx = 0;
-      for (i = 0; i < arr.Length; i++) {
-        if (arr[i] != null) {
-          filtered[idx] = arr[i];
-          idx++;
-        }
-      }
-
-      return filtered;
-    }
-
-    private Dictionary<string, object> FilterFieldDictionary(Dictionary<string, object> bag, string[] includedFieldNames) {
-      if (bag == null) {
-        return null;
-      }
-      if (includedFieldNames == null || includedFieldNames.Length == 0) {
-        return bag;
-      }
-
-      Dictionary<string, object> filtered = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-      int i;
-      for (i = 0; i < includedFieldNames.Length; i++) {
-        string f = includedFieldNames[i];
-        object v;
-        if (bag.TryGetValue(f, out v)) {
-          filtered[f] = v;
-        }
-      }
-
-      // Keep key fields if configured to avoid data loss.
-      if (_Options.KeyFieldNames != null) {
-        int k;
-        for (k = 0; k < _Options.KeyFieldNames.Length; k++) {
-          string kn = _Options.KeyFieldNames[k];
-          object kv;
-          if (bag.TryGetValue(kn, out kv)) {
-            filtered[kn] = kv;
-          }
-        }
-      }
-
-      return filtered;
     }
 
   }

@@ -1,5 +1,7 @@
 # CachedRepository for FUSE-fx IRepository
 
+> **Development status (2027-01-01):** This document preserves the original target design. It is not a statement of current production readiness. See the continuously maintained [implementation epic](epics/epic-cached-repository.md) for verified progress and known deviations.
+
 ## 1. Introduction
 
 ### Abstract

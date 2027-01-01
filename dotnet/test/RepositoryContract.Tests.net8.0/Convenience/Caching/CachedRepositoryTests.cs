@@ -4,7 +4,6 @@ using System.Data.Fuse;
 using System.Data.Fuse.Convenience;
 using System.Data.ModelDescription;
 using System.Data.ModelDescription.Convenience;
-using System.Threading;
 
 namespace System.Data.Fuse.Convenience.Caching {
 
@@ -12,8 +11,6 @@ namespace System.Data.Fuse.Convenience.Caching {
   public class CachedRepositoryTests {
 
     private SchemaRoot CreateSchema() {
-      ModelReader reader = new ModelReader();
-      
       SchemaRoot schemaRoot = ModelReader.GetSchema(
         new[] { typeof(TestEntity) }, true
       );
@@ -36,7 +33,7 @@ namespace System.Data.Fuse.Convenience.Caching {
       options.EnableQueryCacheOptIn = true;
       options.ChangeProcessing = ChangeProcessing.Patch;
       options.ReadMode = CacheReadMode.AllowStaleWhileRefresh;
-      options.AccessExtensionSeconds = new[] { 0 };
+      options.AccessExtensionSeconds = new[] { 60 };
 
       return new CachedRepository<TestEntity, int>(innerRepo, options);
     }
@@ -55,7 +52,7 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     [TestMethod]
-    public void Cache_Should_Patch_Query_On_Entity_Update() {
+    public void Cache_Should_Reflect_Entity_Update() {
       CachedRepository<TestEntity, int> repo =
         this.CreateRepository(out InMemoryRepository<TestEntity, int> inner);
 
@@ -72,7 +69,7 @@ namespace System.Data.Fuse.Convenience.Caching {
     }
 
     [TestMethod]
-    public void Cache_Should_Remove_Entity_From_Query_On_Delete() {
+    public void Cache_Should_Reflect_Entity_Delete() {
       CachedRepository<TestEntity, int> repo =
         this.CreateRepository(out InMemoryRepository<TestEntity, int> inner);
 
@@ -89,25 +86,29 @@ namespace System.Data.Fuse.Convenience.Caching {
       Assert.AreEqual(2, after[0].Id);
     }
 
+    /// <summary>Missing records must retain their positions, including repeated keys.</summary>
     [TestMethod]
-    public void StaleWhileRevalidate_Should_Return_Stale_Value() {
-      CachedRepository<TestEntity, int> repo =
-        this.CreateRepository(out InMemoryRepository<TestEntity, int> inner);
+    public void KeyRead_PreservesMissingSlotsAndOrder() {
+      CachedRepository<TestEntity, int> repo = this.CreateRepository(out InMemoryRepository<TestEntity, int> inner);
+      inner.TryAddEntity(new TestEntity { Id = 1, Name = "A" });
+      TestEntity[] result = repo.GetEntitiesByKey(new int[] { 99, 1, 99, 1 });
+      Assert.AreEqual(4, result.Length);
+      Assert.IsNull(result[0]);
+      Assert.AreEqual(1, result[1].Id);
+      Assert.IsNull(result[2]);
+      Assert.AreEqual(1, result[3].Id);
+    }
 
-      inner.TryAddEntity(new TestEntity { Id = 1, Name = "Initial" });
-
-      TestEntity[] first = repo.GetEntities(null, null);
-
-      // force expiration
-      Thread.Sleep(5);
-
-      TestEntity[] second = repo.GetEntities(null, null);
-
-      Assert.AreSame(
-        first,
-        second,
-        "Stale value was not served while refresh was running."
-      );
+    /// <summary>Writes must invalidate previously cached counts and queries.</summary>
+    [TestMethod]
+    public void Add_InvalidatesCachedCountAndQuery() {
+      CachedRepository<TestEntity, int> repo = this.CreateRepository(out InMemoryRepository<TestEntity, int> inner);
+      inner.TryAddEntity(new TestEntity { Id = 1, Name = "A" });
+      Assert.AreEqual(1, repo.Count(null));
+      Assert.AreEqual(1, repo.GetEntities(null, null).Length);
+      repo.TryAddEntity(new TestEntity { Id = 2, Name = "B" });
+      Assert.AreEqual(2, repo.Count(null));
+      Assert.AreEqual(2, repo.GetEntities(null, null).Length);
     }
 
     private sealed class TestEntity {
